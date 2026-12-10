@@ -1,0 +1,105 @@
+---
+title: Überblick
+description: Was ein TSPE-Plugin ist, wie TSPE es lädt, und die Regeln, die das Neuladen sicher machen.
+order: 1
+---
+
+Ein TSPE-Plugin ist eine 64-Bit-Windows-DLL, gebaut mit MSVC, die TSPE in
+American Truck Simulator oder Euro Truck Simulator 2 lädt. Das Plugin klinkt
+sich nie selbst ins Spiel ein: Es fragt TSPE nach dem, was es braucht (auf das
+Spielbild zeichnen, ein Fenster, ein Hotkey, ein Konsolenbefehl, das Profil des
+Spielers), und TSPE merkt sich alles, worum jedes Plugin gebeten hat.
+
+## Was du von TSPE bekommst
+
+| Interface | Was es einem Plugin gibt | Referenz |
+| :--- | :--- | :--- |
+| `tspe.core` | Logging, auf das Spielbild zeichnen in jedem Frame, die Ordner des Plugins, welches Spiel läuft | [Core](../03-api-reference/02-core.mdx) |
+| `tspe.input` | Hotkeys, dem Spiel Maus und Tastatur abnehmen, der Mauszustand | [Input](../03-api-reference/03-input.mdx) |
+| `tspe.console` | Konsolenbefehle, in die Spielkonsole schreiben, Befehle ausführen, Spieleinstellungen lesen | [Console](../03-api-reference/04-console.mdx) |
+| `tspe.profile` | Das Profil des Spielers und ein Datenordner pro Profil | [Profile](../03-api-reference/05-profile.mdx) |
+| `tspe.ui` | Dear-ImGui-Fenster in der Oberfläche des Spiels, Schriften | [UI](../03-api-reference/06-ui.mdx) |
+
+## Wie TSPE ein Plugin lädt
+
+TSPE sucht Plugins im Ordner `bin\win_x64\tspe\` des Spiels. Jedes Plugin hat
+dort einen eigenen Ordner, `tspe\<id>\`, mit seiner DLL, `<id>.dll`, und allem
+anderen, was es mitliefert. Beide sind nach der ID benannt, die das Plugin
+angibt. Die DLL exportiert drei Funktionen:
+
+```c
+const tspe_plugin_info* tspe_plugin_query(void);   // describe the plugin, no side effects
+int  tspe_plugin_load(const tspe_host* host);   // start; return 0 on success
+void tspe_plugin_unload(void);                  // stop
+```
+
+1. **Query.** TSPE ruft `tspe_plugin_query` auf und prüft, was zurückkommt:
+   eine gültige ID, die zu den Datei- und Ordnernamen passt und nicht
+   reserviert ist, und eine TSPE-Version, auf der das Plugin laufen kann. Wenn
+   etwas nicht stimmt, wird das Plugin abgelehnt, und das Log sagt warum.
+2. **Load.** TSPE ruft `tspe_plugin_load` mit einem `tspe_host` auf. Das Plugin
+   holt sich die Interfaces, die es braucht, mit
+   `host->get_interface(name, version)` und registriert seine Callbacks. Alles
+   außer `0` als Rückgabe bedeutet, dass das Plugin nicht gestartet ist.
+3. **Laufen.** TSPE ruft die Callbacks des Plugins im Hauptthread des Spiels
+   auf.
+4. **Unload.** Bei `tspe unload`, `tspe reload`, einer neuen Datei oder wenn
+   das Spiel beendet wird, ruft TSPE `tspe_plugin_unload` auf, entfernt dann
+   alles, was das Plugin registriert hat, und gibt die DLL frei.
+
+Die Zustände, die `tspe list` zeigt, ergeben sich daraus:
+
+```mermaid title="Die Zustände eines Plugins"
+stateDiagram-v2
+    [*] --> refused: query fails, or load returns non-zero
+    [*] --> loaded: query and load succeed
+    loaded --> faulted: crash in a callback
+    loaded --> unloaded: tspe unload
+    unloaded --> loaded: tspe load
+    faulted --> loaded: new file, or tspe load
+    refused --> loaded: new file that passes
+    loaded --> loaded: new file, or tspe reload
+```
+
+Das erste Plugin Schritt für Schritt: [Dein erstes Plugin](./02-first-plugin.mdx).
+
+> [!NOTE] Einmal bauen für 1.x
+> Ein Plugin, das für TSPE 1.0 gebaut wurde, lädt weiter auf jeder 1.x, und ein
+> Spiel-Update braucht ebenfalls keinen neuen Build. Siehe
+> [Versionen](./09-versions.mdx).
+
+## Regeln, die das Neuladen sicher machen
+
+Jedes Plugin kann neu geladen werden, während das Spiel läuft, ohne Neustart
+und ohne die anderen Plugins anzufassen. Das funktioniert, weil jedes Plugin
+diese Regeln befolgt:
+
+- **Klinke dich nie selbst ins Spiel ein.** Registriere über TSPE. Alles, was
+  du registrierst, entfernt TSPE, wenn dein Plugin entladen wird, auch wenn du
+  es vergisst.
+- **Callbacks laufen im Hauptthread des Spiels.** Threads, die du selbst
+  startest, musst du in `tspe_plugin_unload` beenden und joinen.
+- **Gib frei, was du selbst erzeugt hast.** GPU-Objekte, Dateien, Speicher: Gib
+  sie in `tspe_plugin_unload` frei. TSPE kann davon nichts wissen.
+- **Strings, die du TSPE übergibst, werden kopiert.** TSPE behält nie einen
+  Zeiger in den Speicher deiner DLL, außer den Callbacks, die du registriert
+  hast, und die entfernt es vor dem Entladen.
+
+## Wenn ein Plugin abstürzt
+
+Wenn ein Plugin in einem seiner Callbacks abstürzt, fängt TSPE das ab, schaltet
+das Plugin ab und schreibt ins Log und in die Konsole, wo es abgestürzt ist.
+Das Spiel läuft weiter, und die anderen Plugins funktionieren weiter. Der
+Spieler behebt es, indem er die Datei ersetzt oder mit `tspe load <plugin>`.
+
+Das ist ein Sicherheitsnetz, keine Garantie: Ein Plugin läuft im Prozess des
+Spiels, und Schaden, den es vor dem Absturz angerichtet hat (ein falscher
+Schreibzugriff in den Speicher), lässt sich nicht rückgängig machen.
+
+## Was ein Plugin über TSPE nicht tun kann
+
+TSPE gibt Plugins nicht den internen Zustand des Spiels (den Truck, den
+Auftrag, die Welt), und es schreibt nie in die Spielstände oder Profile des
+Spielers. Ein Plugin ändert das Spiel nur über die Wege des Spiels selbst:
+Konsolenbefehle ([`execute`](../03-api-reference/04-console.mdx#execute)) und
+Einstellungen.

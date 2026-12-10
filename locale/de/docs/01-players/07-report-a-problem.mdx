@@ -1,0 +1,74 @@
+---
+title: Ein Problem melden
+description: Wo du ein Problem mit TSPE oder mit einem Plugin meldest, und was du schickst.
+order: 7
+related:
+  - ./06-troubleshooting.mdx
+  - ./03-console-and-log.mdx
+---
+
+Sieh zuerst in der [Fehlerbehebung](./06-troubleshooting.mdx) nach: Die meisten
+Probleme stehen dort, mit ihrer Lösung.
+
+## TSPE oder ein Plugin?
+
+- **Das Problem eines Plugins:** Das Fenster, der Hotkey oder eine Funktion
+  eines Plugins verhält sich falsch, `tspe list` zeigt dieses Plugin als
+  `refused` oder `faulted`, oder das Problem verschwindet, wenn du den Ordner
+  dieses Plugins entfernst. Behoben wird es von seinem Autor: siehe
+  [Ein Problem mit einem Plugin](#ein-problem-mit-einem-plugin).
+- **Das Problem von TSPE:** Das Spiel startet nicht oder stürzt mit
+  installiertem TSPE ab, die Zeile von TSPE erscheint nicht im Hauptmenü, ein
+  `tspe`-Befehl tut nicht, was diese Seiten sagen, oder das Problem bleibt, wenn
+  alle Plugins entfernt sind. Melde es wie unten beschrieben.
+
+Nicht sicher? Melde es hier: Das ist in Ordnung.
+
+## Ein Problem mit TSPE melden
+
+Probleme mit TSPE werden auf GitHub gemeldet, mit einem Formular. Du brauchst
+ein GitHub-Konto; es ist kostenlos.
+
+::::steps
+
+### Sammle, was das Formular verlangt
+
+In der Spielkonsole:
+
+- `tspe --version`: die Version von TSPE, das Spiel und seine Version.
+- `tspe list`: die Plugins und ihr Zustand.
+
+Und diese Dateien:
+
+| Datei | Wo |
+| :--- | :--- |
+| `tspe.log` | `Documents\<game>\.tspe\tspe\` |
+| Das Log eines beteiligten Plugins | `Documents\<game>\.tspe\<plugin>\` |
+| `game.log.txt` | `Documents\<game>\` |
+
+Wenn das Spiel nicht startet, lass die Konsole weg: Die Dateien reichen.
+
+### Öffne das Formular
+
+[Ein Problem mit TSPE melden](https://github.com/duhnunes/tspe-releases/issues/new?template=bug_report.yml)
+auf GitHub. Wähle das Spiel, füge ein, was die Befehle ausgegeben haben, und
+schreib, was du getan hast, was du erwartet hast und was stattdessen passiert
+ist.
+
+### Hänge die Logs an
+
+Zieh die Dateien in das Feld **Logs** des Formulars, dann **Create**. Die
+Meldung ist öffentlich: Jeder kann sie lesen und ergänzen, dass es bei ihm auch
+passiert.
+
+::::
+
+Eine Meldung pro Problem. Wenn schon eine dein Problem beschreibt, ergänze dort,
+was bei dir anders ist, statt eine neue zu öffnen.
+
+## Ein Problem mit einem Plugin
+
+Jedes Plugin wird von seinem eigenen Autor gemacht und behoben: Nutze den Ort,
+den seine Seite für Meldungen nennt. Schick ihm, was
+[Bevor du um Hilfe bittest](./06-troubleshooting.mdx#bevor-du-um-hilfe-bittest)
+aufzählt.

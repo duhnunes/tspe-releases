@@ -1,0 +1,390 @@
+---
+title: Ein Plugin mit Fenster
+description: Dear-ImGui-Fenster in der Oberfläche des Spiels, ein Hotkey, den der Spieler ändern kann, Maus und Tastatur, Schriften.
+order: 3
+prerequisites:
+  - ./02-first-plugin.mdx
+related:
+  - ./05-drawing.mdx
+  - ./10-moving-an-existing-plugin.mdx
+  - ../03-api-reference/03-input.mdx
+  - ../03-api-reference/06-ui.mdx
+---
+
+TSPE-Plugins zeichnen ihre Fenster mit
+[Dear ImGui](https://github.com/ocornut/imgui), im ImGui des Spiels selbst,
+neben seiner Konsole. Sie bekommen den Cursor, das Aussehen und die Skalierung
+des Spiels. TSPE hat kein eigenes Aussehen: Das Styling liegt bei jedem Plugin.
+
+Diese Seite setzt [dein erstes Plugin](./02-first-plugin.mdx) fort. Dasselbe
+`myplugin` behält seinen Konsolenbefehl und bekommt ein Fenster, geöffnet mit
+:kbd[Ctrl + Shift + P], das das Profil des Spielers und die Sprach- und
+Regionaleinstellungen des Spiels zeigt. Das `examples/hello_ui` des SDK ist ein
+weiteres vollständiges Beispiel.
+
+## Build-Einrichtung
+
+Ein UI-Plugin baut mit `tspe_ui_plugin()` aus der `CMakeLists.txt` des SDK
+statt mit `tspe_plugin()`. Ausgehend von der Build-Datei
+[deines ersten Plugins](./02-first-plugin.mdx):
+
+```diff title="CMakeLists.txt"
+ function(tspe_plugin target id)
+   target_include_directories(${target} PRIVATE ${TSPE_SDK}/include)
+   set_target_properties(${target} PROPERTIES OUTPUT_NAME ${id})
+ endfunction()
++
++function(tspe_ui_plugin target id)
++  tspe_plugin(${target} ${id})
++  target_include_directories(${target} PRIVATE ${TSPE_SDK}/imgui)
++  target_compile_definitions(${target} PRIVATE "IMGUI_USER_CONFIG=\"tspe/tspe_game_imconfig.h\"")
++  target_link_libraries(${target} PRIVATE ${TSPE_SDK}/lib/tspe_ui.lib)
++endfunction()
+
+ add_library(myplugin SHARED myplugin.cpp)
+-tspe_plugin(myplugin myplugin)
++tspe_ui_plugin(myplugin myplugin)
+```
+
+`tspe_ui_plugin()` fügt `tspe_plugin()` drei Dinge hinzu:
+
+- **Die ImGui-Header** der Version, die das Spiel benutzt, 1.91.9b.
+- **Die ImGui-Konfiguration des Spiels.** Sie ändert das Speicherlayout der
+  ImGui-Typen, also muss jedes Plugin damit bauen. `tspe_ui.h` verweigert das
+  Kompilieren ohne sie.
+- **`tspe_ui.lib`.** Der Code von ImGui steckt in `tspe_ui.dll`. Kompiliere
+  keine eigene Kopie von `imgui.cpp`.
+
+Binde `tspe/tspe_ui.h` ein. Es bindet `tspe.h` und `imgui.h` mit den richtigen
+Einstellungen ein.
+
+## Das vollständige Plugin
+
+Ersetze `myplugin.cpp` durch diese Version:
+
+```cpp title="myplugin.cpp" lineNumbers
+// My first TSPE plugin, part 2: the console command "myplugin hello [name]",
+// and a window, opened with Ctrl+Shift+P, that shows the player's profile and
+// the game's language and regional settings.
+#include <cstdio>
+#include "tspe/tspe_ui.h"
+
+static const tspe_core_v1* core;
+static const tspe_console_v1* console;
+static const tspe_input_v1* input;
+static const tspe_profile_v1* profiles;
+static const tspe_ui_v1* ui;
+static tspe_plugin* self;
+static int greetings;
+
+// ---- What the window shows ----
+
+struct Setting {
+    const char* name;   // the game's console variable
+    const char* about;  // what the window calls it
+    char value[64];     // its text, as the game console shows it
+};
+static Setting settings[] = {
+    {"g_lang", "Language"},
+    {"g_mph", "Speed and distance"},
+    {"g_pounds", "Weight"},
+    {"g_fahrenheit", "Temperature"},
+    {"g_currency", "Currency"},
+    {"g_clock_24", "Clock"},
+};
+
+static char profile_name[128];
+static const char* profile_kind = "";
+
+static const char* kind_text(int kind) {
+    switch (kind) {
+    case TSPE_PROFILE_LOCAL: return "local";
+    case TSPE_PROFILE_STEAM_CLOUD: return "Steam Cloud";
+    default: return "other";
+    }
+}
+
+// Reads everything the window shows. The settings can change at any time and
+// there is no event for it, so this runs at load, on a new profile, and each
+// time the window opens.
+static void refresh() {
+    tspe_profile p = {sizeof(tspe_profile)};
+    if (profiles && profiles->current(self, &p)) {
+        snprintf(profile_name, sizeof(profile_name), "%s", p.name);
+        profile_kind = kind_text(p.kind);
+    } else {
+        snprintf(profile_name, sizeof(profile_name), "(none yet)");
+        profile_kind = "";
+    }
+    for (Setting& s : settings) {
+        // get_variable returns the size the value needs: 0 means no such
+        // setting (or no console), more than the buffer means it was cut.
+        int n = console ? console->get_variable(self, s.name, s.value, sizeof(s.value)) : 0;
+        if (n <= 0 || n > (int)sizeof(s.value)) snprintf(s.value, sizeof(s.value), "-");
+    }
+}
+
+static void on_profile(const tspe_profile*, void*) { refresh(); }
+
+// ---- The window ----
+
+static bool open;
+static tspe_handle capture;
+
+static void set_open(bool value) {
+    if (value == open) return;
+    open = value;
+    if (open) {
+        refresh();
+        capture = input->capture(self, TSPE_CAPTURE_MOUSE | TSPE_CAPTURE_KEYBOARD);
+    } else if (capture) {
+        core->unregister(self, capture);
+        capture = 0;
+    }
+}
+
+static void on_hotkey(const tspe_hotkey_event*, void*) { set_open(!open); }
+static tspe_ui_hotkey hotkey = {sizeof(tspe_ui_hotkey), 'P', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_hotkey, nullptr};
+
+static void draw(const tspe_frame*, void*) {
+    if (!open) return;
+    bool keep = true;
+    ImGui::SetNextWindowSize(ImVec2(360, 0), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("My plugin", &keep)) {
+        ImGui::SeparatorText("Profile");
+        ImGui::Text("Name: %s", profile_name);
+        if (*profile_kind) ImGui::Text("Kind: %s", profile_kind);
+
+        ImGui::SeparatorText("Game settings");
+        if (ImGui::BeginTable("settings", 2)) {
+            for (const Setting& s : settings) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(s.about);
+                ImGui::TableNextColumn();
+                ImGui::Text("%s = %s", s.name, s.value);
+            }
+            ImGui::EndTable();
+        }
+        if (ImGui::Button("Refresh")) refresh();
+    }
+    ImGui::End();
+    if (!keep) set_open(false);
+}
+
+// ---- The console command, from part 1 ----
+
+static void cmd_hello(const tspe_command_event* event, void*) {
+    char line[256];
+    snprintf(line, sizeof(line), "hello, %s! (%d so far)", *event->args ? event->args : "driver", ++greetings);
+    console->print(self, TSPE_LOG_INFO, line);
+}
+
+// ---- Entry points ----
+
+static const tspe_plugin_info info = {
+    sizeof(tspe_plugin_info),
+    "myplugin",
+    "My first plugin",
+    TSPE_MAKE_VERSION(2, 0, 0),
+    TSPE_VERSION,
+    0,
+};
+
+TSPE_PLUGIN_EXPORT const tspe_plugin_info* tspe_plugin_query(void) { return &info; }
+
+TSPE_PLUGIN_EXPORT int tspe_plugin_load(const tspe_host* host) {
+    self = host->self;
+    core = (const tspe_core_v1*)host->get_interface(TSPE_CORE_INTERFACE, TSPE_CORE_INTERFACE_V1);
+    input = (const tspe_input_v1*)host->get_interface(TSPE_INPUT_INTERFACE, TSPE_INPUT_INTERFACE_V1);
+    ui = (const tspe_ui_v1*)host->get_interface(TSPE_UI_INTERFACE, TSPE_UI_INTERFACE_V1);
+    if (!core || !input || !ui) return 1;
+    if (ui->imgui_version_num != TSPE_UI_IMGUI_VERSION_NUM) return 2;  // built against another ImGui
+
+    // Optional: the window shows "-" for what they cannot give.
+    console = (const tspe_console_v1*)host->get_interface(TSPE_CONSOLE_INTERFACE, TSPE_CONSOLE_INTERFACE_V1);
+    profiles = (const tspe_profile_v1*)host->get_interface(TSPE_PROFILE_INTERFACE, TSPE_PROFILE_INTERFACE_V1);
+
+    if (console) console->add_command(self, "hello", "[name]  say hello", cmd_hello, nullptr);
+    if (profiles) profiles->on_profile(self, on_profile, nullptr);
+    refresh();
+
+    ui->on_draw(self, draw, nullptr);
+    if (!ui->hotkey_set(self, &hotkey))
+        core->log(self, TSPE_LOG_WARNING, "Ctrl+Shift+P is not available");
+
+    core->log(self, TSPE_LOG_INFO, "myplugin loaded");
+    return 0;
+}
+
+TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void) {
+    // TSPE removes the command, the draw callback, the hotkey and the capture.
+    core->log(self, TSPE_LOG_INFO, "myplugin unloading");
+}
+```
+
+Baue es und kopiere `myplugin.dll` wie in
+[Teil 1](./02-first-plugin.mdx#dein-eigenes-plugin). Wenn das Spiel läuft, lädt
+TSPE die neue Version von selbst. Drück :kbd[Ctrl + Shift + P]: Das Fenster
+zeigt den Namen und die Art des Profils und jede Einstellung mit dem Text, den
+die Spielkonsole dafür zeigt. Schließe es mit seinem **×**.
+
+## So funktioniert es
+
+::::steps
+
+### Hol dir die Interfaces
+
+`core`, `input` und `ui` sind Pflicht: Ohne sie gibt das Plugin `1` zurück, und
+TSPE lehnt es ab. Ein UI-Plugin prüft außerdem `imgui_version_num`: Ein Plugin,
+das gegen ein anderes ImGui als das des Spiels gebaut wurde, würde abstürzen,
+also verweigert es stattdessen das Laden.
+
+`console` und `profile` sind optional. Wenn eines fehlt, startet das Plugin
+trotzdem, und das Fenster zeigt `-` für das, was es nicht lesen kann.
+
+### Lies das Profil und die Einstellungen
+
+`refresh()` liest alles, was das Fenster zeigt:
+
+- [`profiles->current`](../03-api-reference/05-profile.mdx#current) gibt das
+  gerade gesetzte Profil, oder `0`, bevor der Spieler eines wählt.
+- [`console->get_variable`](../03-api-reference/04-console.mdx#get_variable)
+  liest eine Spieleinstellung als Text: `g_lang` für die Sprache, und die
+  Regionaleinstellungen, die in [Sprache und Einheiten](./06-language-and-units.mdx)
+  beschrieben sind.
+
+Die Einstellungen ändern sich, während das Spiel läuft, und es gibt kein Event
+dafür, also liest das Plugin sie erneut, wenn es lädt, wenn das Spiel ein
+Profil setzt ([`on_profile`](../03-api-reference/05-profile.mdx#on_profile)),
+jedes Mal, wenn sich das Fenster öffnet, und bei **Refresh**.
+
+### Zeichne in on_draw
+
+TSPE ruft deinen Zeichen-Callback in jedem Frame auf, zwischen
+`ImGui::NewFrame` und `ImGui::Render`, im Hauptthread. Ruf darin
+`ImGui::Begin` und `ImGui::End` auf, wie in jedem ImGui-Programm. `draw()`
+kehrt sofort zurück, solange das Fenster geschlossen ist.
+
+### Öffne es mit einem Hotkey
+
+Ein Hotkey löst einmal pro Tastendruck aus, nur wenn genau diese Modifikatoren
+gedrückt sind. Die Taste wird vor dem Spiel verborgen.
+
+Das Plugin hält die Taste in einer `tspe_ui_hotkey`, damit der Spieler sie
+später ändern kann (siehe
+[Lass den Spieler die Taste wählen](#lass-den-spieler-die-taste-wählen)), und
+registriert sie mit `hotkey_set`.
+
+`hotkey_set` gibt `0` zurück, wenn ein anderes Plugin diese Kombination schon
+hat, und für eine Taste, die Text tippt (ein Buchstabe, eine Ziffer, Leertaste,
+die Pfeile...), ohne Ctrl oder Alt. Shift allein reicht nicht: Shift+P tippt
+ein großes P. F-Tasten dürfen allein stehen. TSPE sagt dem Spieler auf dem
+Bildschirm, warum. Die vollständige Liste steht bei
+[`add_hotkey`](../03-api-reference/03-input.mdx#add_hotkey).
+
+### Nimm Maus und Tastatur, solange es offen ist
+
+`set_open()` fordert ein Capture an, wenn das Fenster aufgeht, und entfernt es,
+wenn es zugeht. Solange ein Capture aktiv ist, sieht das Spiel nichts von
+diesem Input, und das Spiel füttert sein ImGui mit Maus und Tasten, wie
+während seine Konsole offen ist.
+
+Captures stapeln sich: Das neueste besitzt den Input. `owns_capture` sagt, ob
+es deins ist.
+
+::::
+
+Wenn das Plugin entladen wird, entfernt TSPE seinen Befehl, seinen
+Zeichen-Callback, seinen Hotkey und sein Capture.
+
+## Lass den Spieler die Taste wählen
+
+Zwei Plugins können dieselbe Taste wollen. Lass den Spieler deine ändern:
+Zeichne `hotkey_field` in dein Fenster und speichere die Taste, wenn sie sich
+ändert.
+
+```cpp
+// in draw, inside your window:
+tspe_ui_hotkey_options opt = {sizeof(tspe_ui_hotkey_options)};
+opt.flags = TSPE_UI_HOTKEY_KEEP_MESSAGE_LINE;  // room for the message, so nothing moves
+if (ui->hotkey_field(self, "Open this window", &hotkey, &opt) == TSPE_UI_HOTKEY_CHANGED) {
+    settings.hotkey_vk = hotkey.vk;
+    settings.hotkey_modifiers = hotkey.modifiers;
+    save_settings();
+}
+
+// in tspe_plugin_load, before hotkey_set (your defaults: 'P', Ctrl+Shift):
+load_settings();
+hotkey.vk = settings.hotkey_vk;
+hotkey.modifiers = settings.hotkey_modifiers;
+```
+
+Das Feld zeigt die Taste. Angeklickt wartet es auf eine neue, und während es
+wartet, löst kein Hotkey aus, und das Spiel bekommt keine Tasten. Eine Taste,
+die ein anderes Plugin hat, oder eine, die ohne Ctrl oder Alt Text tippt, wird
+abgelehnt: Das Feld wird rot und sagt warum, und die alte Taste funktioniert
+weiter. Esc bricht ab. Die Meldung kann eine kleinere Schrift benutzen:
+`message_font` in den Optionen.
+
+`settings`, `load_settings` und `save_settings` gehören dir: siehe
+[Daten speichern](./04-saving-data.mdx). Das Feld übernimmt deinen Stil, und
+seine Texte können in der Sprache deines Plugins sein: siehe
+[`hotkey_field`](../03-api-reference/06-ui.mdx#hotkey_field).
+
+Das Feld ist das Standardaussehen von TSPE. Für ein eigenes Aussehen (ein Icon,
+die Meldung woanders, eine Animation während des Wartens) zeichne dein Widget
+auf [`hotkey_picker`](../03-api-reference/06-ui.mdx#hotkey_picker): Es macht
+dieselbe Arbeit und überlässt dir das ganze Zeichnen.
+
+## Schriften
+
+Fordere Schriften in `tspe_plugin_load` an und pushe sie dann beim Zeichnen:
+
+```cpp
+static int body = -1;
+
+// in tspe_plugin_load:
+tspe_ui_font_desc desc = {sizeof(tspe_ui_font_desc), "segoeui.ttf", 18, TSPE_UI_GLYPHS_LATIN};
+body = ui->add_font(self, &desc);
+
+// in draw:
+ImFont* f = body >= 0 ? ui->font(body) : nullptr;
+if (f) ImGui::PushFont(f);
+// ...
+if (f) ImGui::PopFont();
+```
+
+- `file` ist ein vollständiger Pfad, ein Pfad relativ zum eigenen Ordner deines
+  Plugins (`fonts/x.ttf` für `tspe\<id>\fonts\x.ttf`) oder ein Dateiname im
+  Fonts-Ordner von Windows.
+- Das Spiel baut seine Schriften einmal, wenn sein ImGui startet. Eine später
+  angeforderte Schrift (dein Plugin, neu geladen mit einer neuen Schrift) kommt
+  beim nächsten Spielstart; bis dahin gibt `font()` null zurück, und du
+  zeichnest mit der Schrift des Spiels.
+- Füge `io.Fonts` keine Schriften selbst hinzu: Die Schrifttextur des Spiels
+  ist schon fertig.
+
+Lieferst du eine Schriftdatei mit deinem Plugin aus? Prüfe, ob ihre Lizenz das
+erlaubt. Siehe [Konventionen](./08-conventions.mdx#dateien-die-du-mitlieferst).
+
+## Ziehen über den Bildschirmrand hinaus
+
+Ruf `hold_cursor` in jedem Frame auf, während ein Drag-Feld gezogen wird. Der
+Cursor bleibt versteckt dort, wo das Ziehen begann, und das Ziehen folgt der
+Bewegung der Maus, also hält es nie am Bildschirmrand an.
+
+```cpp
+ImGui::DragFloat("distance", &distance, 1.0f);
+if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    ui->hold_cursor(self);
+```
+
+## Regeln für das Neuladen
+
+- Gib ImGui keine Zeiger in deine DLL, die deinen Callback überleben (zum
+  Beispiel einen `ImGuiSettingsHandler`). Nach einem Neuladen würden sie auf
+  freigegebenen Code zeigen.
+- Schriften aus `add_font` sind sicher: TSPE behält sie.
+- Fensterpositionen speichert ImGui mit dem Titel des Fensters, also behalte
+  die Titel über Versionen hinweg bei.

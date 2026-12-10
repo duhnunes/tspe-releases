@@ -1,0 +1,64 @@
+---
+title: Fehlerbehebung
+description: TSPE startet nicht, ein Plugin wird abgelehnt oder abgeschaltet.
+order: 6
+---
+
+## TSPE scheint nicht zu starten
+
+Wenn TSPE läuft, zeigt das Hauptmenü des Spiels unten links
+`TSPE <version> | N plugins loaded`. Ohne diese Zeile:
+
+- Prüfe, ob `winmm.dll` und `tspe.dll` in `bin\win_x64` liegen, neben der
+  `.exe` des Spiels, und `tspe_ui.dll` in `bin\win_x64\tspe\tspe\`.
+- Prüfe, ob das Spiel DirectX 11 benutzt. Siehe [Einschränkungen](./05-limitations.mdx).
+- Öffne das [Log](./03-console-and-log.mdx#das-log). Wenn es gar keine
+  `tspe.log` gibt, ist TSPE nicht gestartet: Ein anderes Plugin hat vielleicht
+  seine `winmm.dll` ersetzt. Siehe
+  [Eine andere winmm.dll](./02-installation.mdx#eine-andere-winmmdll).
+
+## Ein Plugin wird abgelehnt
+
+`tspe list` zeigt das Plugin als `refused` mit einem kurzen Grund; das Log hat
+den vollständigen. Die üblichen Gründe:
+
+| Grund | Was zu tun ist |
+| :--- | :--- |
+| `needs TSPE <version>` | Das Plugin wurde für eine andere TSPE-Version gemacht. Aktualisiere TSPE von der [offiziellen Seite](https://tspe.duhnunes.dev) oder hol dir die Version des Plugins, die zu deinem TSPE passt. |
+| `must be tspe\<id>\<id>.dll` | Die Datei des Plugins oder sein Ordner wurde umbenannt. Gib ihnen die Namen aus dem Grund zurück. |
+| `invalid ID`, `reserved ID` oder die ID ist ein Konsolenbefehl oder eine Einstellung | Das Plugin selbst hat ein Problem: Sag es seinem Autor. |
+
+Ein abgelehntes Plugin wird erneut versucht, wenn sich seine Datei ändert,
+also musst du das Spiel nach dem Ersetzen nicht neu starten.
+
+## Ein Plugin steht nicht in `tspe list`
+
+Jedes Plugin braucht einen eigenen Ordner:
+`bin\win_x64\tspe\<plugin>\<plugin>.dll`. Die Datei eines Plugins, die lose in
+`bin\win_x64\tspe\` liegt, wird nicht geladen, und `tspe.log` sagt, wohin sie
+gehört.
+
+## Der Hotkey eines Plugins tut nichts
+
+Wenn zwei Plugins dieselbe Tastenkombination wollen, bekommt das zweite sie
+nicht. TSPE zeigt dann oben auf dem Bildschirm eine kurze Meldung in Rot, etwa
+`Ctrl+Shift+P is already used by 'otherplugin'`. Ändere den Hotkey in den
+Einstellungen eines der Plugins, falls es welche hat, oder sag es seinem Autor.
+
+## Ein Plugin ist abgeschaltet (faulted)
+
+Das Plugin ist abgestürzt und TSPE hat es abgeschaltet; das Spiel lief weiter.
+Das Log sagt, wo es abgestürzt ist. Schick `tspe.log` und das Log des Plugins
+an seinen Autor. Wenn der Autor es behoben hat, ersetze die Datei oder tippe
+`tspe load <plugin>`, um es noch einmal zu versuchen.
+
+## Bevor du um Hilfe bittest
+
+Ein Problem mit TSPE selbst? Siehe [Ein Problem melden](./07-report-a-problem.mdx).
+Bei einem Plugin schick seinem Autor:
+
+- `tspe.log` und das eigene Log des Plugins (siehe [Das Log](./03-console-and-log.mdx#das-log));
+- was `tspe --version` ausgibt: die Version von TSPE, das Spiel und seine Version;
+- was `<plugin> --version` für dieses Plugin ausgibt: seine Version und das
+  TSPE-SDK, mit dem es gebaut wurde, was dem Autor sagt, welchen Build du hast;
+- was `tspe list` zeigt.

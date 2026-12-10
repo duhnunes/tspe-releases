@@ -1,0 +1,111 @@
+---
+title: Die Konsole und das Log
+description: Sieh nach, welche Plugins geladen wurden, lade ein Plugin neu, während das Spiel läuft, und finde das Log von TSPE.
+order: 3
+---
+
+## Läuft TSPE?
+
+TSPE zeigt unten links eine Zeile, im Hauptmenü des Spiels und immer dann, wenn
+die Spielkonsole offen ist (nie während du fährst oder im Editor):
+
+```text
+TSPE 1.0.0 | 2 plugins loaded
+```
+
+Wenn einige Plugins nicht geladen wurden, ergänzt es `| 1 not loaded (tspe list)`
+in Rot.
+
+Die Konsole bekommt außerdem eine Zeile, wenn das Spiel startet. Sie steht auch
+in `game.log.txt`, da die Konsole nur ihre letzten paar hundert Zeilen
+behält:
+
+```text
+TSPE 1.0.0 ready: 2 plugin(s) loaded
+```
+
+## Die Spielkonsole
+
+TSPE antwortet in der Konsole des Spiels selbst. Wenn sich die Konsole nicht
+öffnet, schalte sie in der `config.cfg` des Spiels ein (in
+`Documents\<game>\`), während das Spiel geschlossen ist:
+
+```
+uset g_developer "1"
+uset g_console "1"
+```
+
+### Sehen, welche Plugins geladen wurden
+
+```
+tspe list
+```
+
+Listet jedes Plugin in `bin\win_x64\tspe\` (jedes in seinem eigenen Ordner) mit
+seinem Zustand, seiner Version, dem TSPE-SDK, mit dem es gebaut wurde, und
+seinen Konsolenbefehlen auf. Die ID eines Plugins ist sein Dateiname ohne
+`.dll`.
+
+| Zustand | Was er bedeutet |
+| :--- | :--- |
+| `loaded` | Das Plugin läuft. |
+| `faulted` | Das Plugin ist abgestürzt und TSPE hat es abgeschaltet. Das Spiel lief weiter. |
+| `refused` | TSPE hat das Plugin nicht geladen. `tspe list` nennt den Grund kurz, das Log ausführlich. Siehe [Fehlerbehebung](./06-troubleshooting.mdx). |
+| `unloaded` | Du hast es mit `tspe unload` entladen. |
+
+### Die Befehle von TSPE
+
+| Befehl | Was er tut |
+| :--- | :--- |
+| `tspe` | Listet die Befehle von TSPE auf. Hänge `--help` an einen an, um Details zu sehen, etwa `tspe reload --help`. |
+| `tspe list` | Die Plugins, ihr Zustand und ihre Konsolenbefehle. |
+| `tspe --version` | Die Version von TSPE, das Spiel und die Version des Spiels, etwa `TSPE 1.0.0 on ats 1.62.2.2`. `-v` geht auch. |
+| `tspe reload <plugin>` | Entlädt und lädt ein Plugin; die anderen laufen weiter. |
+| `tspe reload` | Lädt jedes Plugin neu, außer denen, die mit `tspe unload` entladen wurden. |
+| `tspe unload <plugin>` | Entlädt ein Plugin. Es bleibt entladen, auch wenn sich seine Datei ändert, bis `tspe load`. |
+| `tspe load <plugin>` | Lädt ein mit `tspe unload` entladenes Plugin oder eines, das nach einem Absturz abgeschaltet wurde. |
+| `clear` | Leert das Konsolenfenster. Die `game.log.txt` des Spiels behält jede Zeile. |
+
+TSPE schreibt seine Zeilen in der Konsole mit `[tspe]` am Anfang. Jedes Plugin
+schreibt mit seiner eigenen ID, etwa `[myplugin]`.
+
+### Die Befehle eines Plugins
+
+Plugins fügen ihre Befehle der Konsole hinzu, getippt nach der ID des Plugins:
+
+```
+<plugin> <command> [arguments]
+```
+
+`<plugin>` allein listet die Befehle dieses Plugins auf, und
+`<plugin> <command> --help` erklärt einen davon.
+
+`<plugin> --version` funktioniert für jedes Plugin, auch eines ohne Befehle
+oder eines, das nicht geladen wurde. Es zeigt die Version des Plugins und das
+TSPE-SDK, mit dem es gebaut wurde, und warum es nicht geladen wurde, falls es
+nicht geladen wurde.
+
+## Ein Plugin aktualisieren, während das Spiel läuft
+
+Ersetze die Datei des Plugins in seinem Ordner, `bin\win_x64\tspe\<plugin>\`:
+TSPE merkt das und lädt die neue Version. Oder tippe `tspe reload <plugin>`.
+Die anderen Plugins laufen weiter.
+
+TSPE selbst wird nicht neu geladen: Ein Update von TSPE braucht einen Neustart
+des Spiels.
+
+## Das Log
+
+Wenn etwas schiefgeht, sagt das Log, was und bei welchem Plugin.
+
+| Spiel | Das Log von TSPE |
+| :--- | :--- |
+| American Truck Simulator | `Documents\American Truck Simulator\.tspe\tspe\tspe.log` |
+| Euro Truck Simulator 2 | `Documents\Euro Truck Simulator 2\.tspe\tspe\tspe.log` |
+
+Jedes Plugin schreibt sein Log in seinen eigenen Ordner daneben:
+`Documents\<game>\.tspe\<plugin>\<plugin>.log`. Dieser Ordner enthält auch die
+eigenen Daten des Plugins.
+
+Wenn du den Autor eines Plugins um Hilfe bittest, schick ihm `tspe.log` und das
+Log dieses Plugins.

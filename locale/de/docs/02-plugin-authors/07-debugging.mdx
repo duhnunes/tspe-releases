@@ -1,0 +1,145 @@
+---
+title: Debugging
+description: Lies die Logs, lade beim Arbeiten neu, hänge Visual Studio an und finde heraus, wo ein Plugin abgestürzt ist.
+order: 7
+related:
+  - ../01-players/03-console-and-log.mdx
+---
+
+## Der Arbeitszyklus
+
+Ein Plugin kann neu gebaut und neu geladen werden, während das Spiel läuft, also
+startest du das Spiel die meiste Zeit nie neu:
+
+```mermaid title="Ändern, bauen, neu laden"
+flowchart LR
+    A[Code bearbeiten] --> B[cmake --build build]
+    B --> C[DLL nach tspe\myplugin kopieren]
+    C --> D[TSPE lädt die neue Version]
+    D --> E[Konsole und Log prüfen]
+    E --> A
+```
+
+TSPE lädt jedes Plugin aus einer Kopie seiner Datei, also sperrt das Spiel
+deine DLL nie. Eine neue Datei zu kopieren reicht; `tspe reload <plugin>` macht
+es auf Wunsch.
+
+Lass den Build die DLL für dich kopieren. Füge das deiner `CMakeLists.txt`
+hinzu, mit dem Pfad zu deinem Spiel:
+
+```cmake title="CMakeLists.txt"
+set(GAME_PLUGIN_DIR "C:/Program Files (x86)/Steam/steamapps/common/American Truck Simulator/bin/win_x64/tspe/myplugin")
+add_custom_command(TARGET myplugin POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${GAME_PLUGIN_DIR}"
+  COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:myplugin> "${GAME_PLUGIN_DIR}")
+```
+
+## Die Logs
+
+| Log | Was drinsteht |
+| :--- | :--- |
+| `Documents\<game>\.tspe\<id>\<id>.log` | Alles, was dein Plugin mit `core->log` schreibt, auf jeder Stufe, `TSPE_LOG_DEBUG` eingeschlossen. |
+| `Documents\<game>\.tspe\tspe\tspe.log` | TSPE: welche Plugins geladen oder abgelehnt wurden und warum, Abstürze, auf dieser Spielversion abgeschaltete Funktionen. |
+| `Documents\<game>\game.log.txt` | Das Log des Spiels selbst, mit jeder Zeile aus der Konsole, auch deinen. |
+
+Schreib großzügig mit `TSPE_LOG_DEBUG`: Das landet nur in deinem Log, nie in
+der Konsole des Spielers.
+
+```cpp
+core->log(self, TSPE_LOG_DEBUG, "profile set, loading stats.ini");
+```
+
+## Wenn ein Plugin abstürzt
+
+Wenn dein Plugin in einem Callback abstürzt, schaltet TSPE es ab, gibt eine
+Zeile in der Konsole aus und schreibt die Details in `tspe.log`:
+
+```text title="tspe.log"
+plugin 'myplugin' crashed in its render callback: exception 0xc0000005 at myplugin-3.dll+0x1a2b. The plugin is disabled; it is loaded again when its file changes.
+```
+
+| Teil | Bedeutung |
+| :--- | :--- |
+| `its render callback` | Welcher deiner Callbacks gerade lief. |
+| `0xc0000005` | Der Windows-Exception-Code. `0xc0000005` ist eine Zugriffsverletzung: ein falscher Zeiger. |
+| `myplugin-3.dll` | Die Kopie deiner DLL, die TSPE geladen hat. Die Nummer ändert sich mit jedem Laden. |
+| `+0x1a2b` | Wo in deiner DLL, gezählt ab ihrem Anfang. |
+
+Um die Zeile in deinem Code zu sehen, lass es erneut unter dem Debugger laufen
+(unten): Er hält beim Absturz an.
+
+## Visual Studio anhängen
+
+::::steps
+
+### Mit Debug-Informationen bauen
+
+Baue mit `RelWithDebInfo` (optimiert, mit einer `.pdb`) oder `Debug`:
+
+```bat
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build
+```
+
+Die DLL merkt sich, wo ihre `.pdb` liegt, also findet Visual Studio sie, obwohl
+TSPE eine Kopie der DLL lädt.
+
+### An das Spiel anhängen
+
+Während das Spiel läuft, in Visual Studio: **Debug** > **Attach to Process**
+(Debuggen > An den Prozess anhängen, :kbd[Ctrl + Alt + P]), und wähle
+`amtrucks.exe` oder `eurotrucks2.exe`.
+
+### Bei Abstürzen anhalten
+
+TSPE fängt einen Absturz in deinem Plugin ab, damit das Spiel weiterläuft, was
+ihn auch vor dem Debugger verbirgt. Sag Visual Studio, dass es sofort anhalten
+soll: Öffne **Debug** > **Windows** > **Exception Settings**
+(:kbd[Ctrl + Alt + E]), klappe **Win32 Exceptions** auf und hake
+**Access violation** (`0xc0000005`) an.
+
+### Breakpoints setzen
+
+Öffne deine Quelldatei und setze Breakpoints wie gewohnt. Nach einem Neuladen
+lädt TSPE eine neue Kopie, und Visual Studio lädt ihre Symbole erneut.
+
+::::
+
+> [!WARNING] Das Spiel pausiert mit dem Debugger
+> Solange Visual Studio das Spiel an einem Breakpoint festhält, ist das Spiel
+> eingefroren. Drück :kbd[F5], um es weiterlaufen zu lassen.
+
+:::accordion
+
+### Mein Plugin steht nicht in `tspe list`
+
+Prüfe, ob die Datei `bin\win_x64\tspe\<id>\<id>.dll` ist: in einem eigenen
+Ordner, nicht lose in `tspe\` und nicht in `bin\win_x64\plugins\`. Such dann
+ihren Namen in `tspe.log`, das sagt, wohin eine falsch abgelegte DLL gehört.
+
+### Mein Hotkey tut nichts
+
+`hotkey_set` oder `add_hotkey` hat `0` zurückgegeben: Ein anderes Plugin hat
+diese Kombination, oder die Taste tippt Text und braucht Ctrl oder Alt. TSPE
+zeigt den Grund auf dem Bildschirm und in `tspe.log`; mit `hotkey_set` zeigt
+ihn auch dein [`hotkey_field`](../03-api-reference/06-ui.mdx#hotkey_field), und
+der Spieler kann dort eine andere Taste wählen. Siehe
+[`add_hotkey`](../03-api-reference/03-input.mdx#add_hotkey).
+
+### Mein Plugin wird abgelehnt
+
+`tspe list` zeigt den kurzen Grund, `tspe.log` den vollständigen. Siehe
+[Fehlerbehebung](../01-players/06-troubleshooting.mdx#ein-plugin-wird-abgelehnt).
+
+### Mein Konsolenbefehl tut nichts
+
+`add_command` gibt `0` zurück, wenn der Name ungültig ist oder dein Plugin ihn
+schon benutzt. Schreib das Ergebnis ins Log. Auf einer Spielversion, auf der
+die Konsole nicht verfügbar ist, gibt `console->available()` `0` zurück.
+
+### Mein Fenster bekommt die Maus nicht
+
+Das Spiel füttert sein ImGui nur dann mit der Maus, wenn ein Capture aktiv ist.
+Siehe [Ein Plugin mit Fenster](./03-plugin-with-ui.mdx#so-funktioniert-es).
+
+:::
