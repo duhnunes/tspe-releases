@@ -9,9 +9,10 @@ import { DOWNLOAD_PATH, SDK_PATH, TSPE_VERSION } from '../release'
 // a literal t('...') call, translated in locale/<code>/home.json; run
 // `pnpm rdx i18n sync` after changing one.
 
-// false until the first public release exists: the download buttons would
-// lead to a missing GitHub file. Set to true with the first release.
-const DOWNLOAD_OPEN = false
+// The download buttons lead to the GitHub release that vercel.json names
+// (v<version>): that release must be published before the site goes live.
+// false greys the buttons out and replaces the version line.
+const DOWNLOAD_OPEN = true
 
 /** Lucide-style outline icon. */
 function Icon({ children, small = false }: { children: ReactNode; small?: boolean }) {
