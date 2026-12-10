@@ -1,0 +1,30 @@
+---
+title: Desinstalar
+description: Quita TSPE y, si quieres, sus datos.
+order: 4
+---
+
+::::steps
+
+### Cierra el juego
+
+### Borra los archivos de TSPE
+
+En la carpeta `bin\win_x64` del juego, borra `winmm.dll`, `tspe.dll` y la
+carpeta `tspe`. La carpeta `tspe` también guarda tus plugins de TSPE: saca los
+que quieras conservar.
+
+### Devuelve el winmm.dll de otro plugin
+
+Si cambiaste el nombre del `winmm.dll` de otro plugin a `winmm_chain.dll` al
+instalar TSPE, vuelve a llamarlo `winmm.dll`.
+
+::::
+
+TSPE nunca cambió los archivos del juego, tus partidas guardadas ni tus
+perfiles, así que no hay nada más que deshacer.
+
+## Quitar también los datos
+
+El log y los datos de los plugins se quedan en `Documents\<game>\.tspe`, por si
+vuelves a instalar TSPE. Borra esa carpeta para quitarlos también.

@@ -1,0 +1,181 @@
+---
+title: Console
+description: tspe.console — comandos en la consola del juego, escribir en ella, ejecutar comandos, leer los ajustes del juego.
+order: 4
+related:
+  - ../02-plugin-authors/06-language-and-units.mdx
+---
+
+```c
+const tspe_console_v1* console =
+    (const tspe_console_v1*)host->get_interface(TSPE_CONSOLE_INTERFACE, TSPE_CONSOLE_INTERFACE_V1);
+```
+
+Todas las funciones de aquí se ejecutan solo en el hilo principal.
+
+### available
+
+```c
+int (*available)(void);
+```
+
+`1` si las funciones de consola funcionan en esta versión del juego. Una
+actualización del juego puede dejarlas no disponibles hasta que TSPE se
+actualice; un plugin debería arrancar igualmente sin ellas.
+
+```cpp
+if (console && !console->available())
+    core->log(self, TSPE_LOG_WARNING, "console commands are not available on this game version");
+```
+
+## Comandos
+
+### add_command
+
+```c
+tspe_handle (*add_command)(tspe_plugin* plugin, const char* name, const char* help, tspe_command_fn fn, void* user);
+typedef void (*tspe_command_fn)(const tspe_command_event* event, void* user);
+```
+
+Añade el comando de consola `<plugin id> <name>`. Las dos cadenas se copian.
+Devuelve `0` si el nombre no es válido o el plugin ya lo tiene.
+
+| Argumento | Significado |
+| :--- | :--- |
+| `name` | De 1 a 32 letras, dígitos, `_`, `-`, `.`; se compara sin distinguir mayúsculas de minúsculas. |
+| `help` | Una línea corta, normalmente los argumentos y lo que hace el comando. Puede ser `NULL`. |
+
+El jugador escribe `<plugin id> <name> [arguments]`, por ejemplo
+`myplugin speed 80`. Como el ID empieza cada comando, que sea corto y fácil de
+escribir: consulta
+[Cómo elegir un ID](../02-plugin-authors/08-conventions.mdx#cómo-elegir-un-id).
+`fn` se ejecuta en el hilo principal, dentro del manejo de comandos de la
+consola, y recibe un `tspe_command_event`:
+
+| Campo | Significado |
+| :--- | :--- |
+| `name` | El comando, tal como se registró. |
+| `args` | El resto de la línea, sin los espacios de alrededor; `""` si no hay nada. |
+
+TSPE responde a la ayuda por sí solo: `<plugin id>` solo (o
+`<plugin id> --help`) lista los comandos del plugin con su ayuda, y
+`<plugin id> <name> --help` muestra la ayuda de ese comando sin llamarlo.
+
+```cpp title="myplugin speed <km/h>"
+#include <cstdlib>
+
+static int limit = 80;
+
+static void cmd_speed(const tspe_command_event* e, void*) {
+    char line[64];
+    if (*e->args) limit = std::atoi(e->args);
+    snprintf(line, sizeof(line), "speed limit: %d km/h", limit);
+    console->print(self, TSPE_LOG_INFO, line);
+}
+
+// in tspe_plugin_load:
+if (!console->add_command(self, "speed", "[km/h]  show or set the speed limit", cmd_speed, nullptr))
+    core->log(self, TSPE_LOG_ERROR, "could not add the speed command");
+```
+
+Escribir `myplugin speed 90` muestra:
+
+```text title="Consola del juego"
+[myplugin] speed limit: 90 km/h
+```
+
+El juego siempre va primero: si el juego tiene un comando o un ajuste con el
+mismo nombre que el ID del plugin, se ejecuta el del juego. TSPE rechaza un
+plugin así al cargarlo.
+
+### print
+
+```c
+void (*print)(tspe_plugin* plugin, int level, const char* text);
+```
+
+Escribe una línea en la consola del juego y en `game.log.txt`, con el prefijo
+`[<plugin id>]`, con los niveles propios del juego. Funciona también desde
+`tspe_plugin_load`, incluso cuando el plugin luego se niega a cargarse: las
+líneas escritas antes de que exista la consola del juego esperan, y aparecen
+ahí en orden cuando el juego arranca.
+
+| `level` | Se muestra |
+| :--- | :--- |
+| `TSPE_LOG_INFO` | En el color normal. |
+| `TSPE_LOG_WARNING`, `TSPE_LOG_ERROR` | También en el filtro "Errors & Warnings" de la consola; `game.log.txt` las marca con `<WARNING>` y `<ERROR>`. |
+| `TSPE_LOG_DEBUG` | Solo en el log del propio plugin, nunca en la consola. |
+
+```cpp
+console->print(self, TSPE_LOG_INFO, "profile loaded");
+console->print(self, TSPE_LOG_WARNING, "settings.ini had a bad value; using the default");
+```
+
+Reserva la consola para lo que el jugador debe ver; escribe los detalles en tu
+log con [`core->log`](./02-core.mdx#log).
+
+### execute
+
+```c
+int (*execute)(tspe_plugin* plugin, const char* line);
+```
+
+Ejecuta una línea de consola exactamente como si la hubiera escrito el
+jugador: los comandos del juego, `tspe ...` y los comandos de otros plugins. La
+línea tiene como máximo 1000 caracteres.
+
+| Devuelve | Significado |
+| :--- | :--- |
+| `TSPE_CONSOLE_ACCEPTED` (1) | El comando existe y se ejecutó. |
+| `TSPE_CONSOLE_UNKNOWN` (2) | No existe ese comando. |
+| `TSPE_CONSOLE_FAILED` (0) | No se ejecutó: no está disponible en esta versión del juego, la línea está vacía o es demasiado larga, el juego la rechazó, o falló. |
+
+Compara con los nombres, no con los números.
+
+```cpp
+// warp is one of the game's console commands.
+int r = console->execute(self, "warp 1");
+if (r != TSPE_CONSOLE_ACCEPTED) core->log(self, TSPE_LOG_WARNING, "warp did not run");
+```
+
+## Ajustes del juego
+
+### get_variable
+
+```c
+int (*get_variable)(tspe_plugin* plugin, const char* name, char* out, uint32_t out_size);
+```
+
+Lee uno de los ajustes del juego (sus variables de consola) tal como lo
+muestra la consola, sin ejecutar nada. Escribe el valor como texto en `out` y
+devuelve el tamaño que necesita, incluido el cero final:
+
+| Devuelve | Significado |
+| :--- | :--- |
+| `0` | No existe ese ajuste, o los ajustes no se pueden leer en esta versión del juego. |
+| De `1` a `out_size` | El valor entero está en `out`. |
+| Más que `out_size` | El valor se recortó para caber. Vuelve a llamar con un buffer de ese tamaño. |
+
+Los valores tienen como máximo 256 caracteres, así que un buffer de 257 bytes
+siempre contiene el valor entero.
+
+Los valores cambian con el juego en marcha (los ajustes del jugador, y los del
+propio perfil cuando se activa un perfil), así que léelos cuando los necesites
+en lugar de una sola vez.
+
+| Ajuste | Qué es |
+| :--- | :--- |
+| `g_lang` | El idioma del juego: `en_us`, `pt_br`, `de_de`, ... |
+| `g_mph`, `g_pounds`, `g_psi`, `g_gallon`, `g_mpg`, `g_fahrenheit`, `g_currency`, `g_clock_24` | Los demás ajustes regionales. |
+
+Escribir el nombre de un ajuste en la consola del juego muestra su valor.
+
+```cpp
+char lang[32];
+int n = console->get_variable(self, "g_lang", lang, sizeof(lang));
+if (n > 0 && n <= (int)sizeof(lang)) {
+    // lang is "en_us", "pt_br", ...
+}
+```
+
+La guía: [Idioma y unidades](../02-plugin-authors/06-language-and-units.mdx).

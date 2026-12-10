@@ -1,0 +1,276 @@
+---
+title: Input
+description: tspe.input — atajos, tomar el mouse y el teclado del juego, el estado del mouse.
+order: 3
+related:
+  - ../02-plugin-authors/03-plugin-with-ui.mdx
+---
+
+```c
+const tspe_input_v1* input =
+    (const tspe_input_v1*)host->get_interface(TSPE_INPUT_INTERFACE, TSPE_INPUT_INTERFACE_V1);
+```
+
+## Atajos
+
+### add_hotkey
+
+```c
+tspe_handle (*add_hotkey)(tspe_plugin* plugin, uint32_t vk, uint32_t modifiers, tspe_hotkey_fn fn, void* user);
+typedef void (*tspe_hotkey_fn)(const tspe_hotkey_event* event, void* user);
+```
+
+Registra una tecla y sus modificadores. `fn` se ejecuta en el hilo principal,
+una vez por pulsación, y la tecla queda oculta para el juego, también con la
+consola abierta.
+
+| Argumento | Significado |
+| :--- | :--- |
+| `vk` | Un código de tecla virtual de Windows, como `'H'` o `VK_F5`. |
+| `modifiers` | `TSPE_KEY_CTRL`, `TSPE_KEY_SHIFT`, `TSPE_KEY_ALT`, combinados con `\|`. El atajo solo se dispara cuando se mantienen exactamente estos modificadores. |
+
+Devuelve `0`, y el atajo no se registra, cuando:
+
+- otro plugin ya tiene esa combinación;
+- `vk` es una tecla que escribe o edita texto y `modifiers` no tiene ni
+  `TSPE_KEY_CTRL` ni `TSPE_KEY_ALT`.
+
+Las teclas que escriben o editan texto son las letras, los dígitos, la
+puntuación, el teclado numérico, Espacio, Enter, Retroceso, Tab, Esc, Supr,
+las flechas, Inicio y Fin. Solo o solo con Shift, un atajo así le quitaría su
+tecla a la consola, a cada campo de texto y a los controles del propio juego
+(una `M` sola también le quitaría el mapa). De F1 a F24 y las demás teclas
+pueden ir solas.
+
+| Combinación | Resultado |
+| :--- | :--- |
+| `'P'` con `TSPE_KEY_CTRL \| TSPE_KEY_SHIFT` | Registrado |
+| `'P'` con `TSPE_KEY_ALT` | Registrado |
+| `'P'` solo, o con `TSPE_KEY_SHIFT` | `0` |
+| `VK_F7` solo | Registrado |
+
+Cuando un atajo es rechazado, TSPE le muestra al jugador un mensaje corto en la
+parte superior de la pantalla y escribe el motivo en `tspe.log`. Tu plugin solo
+recibe `0`: escríbelo también en tu propio log. Para conocer el motivo,
+pregunta antes a [`check_hotkey`](#check_hotkey).
+
+Los atajos también se disparan mientras un plugin
+[captura el teclado](#capture).
+
+> [!TIP] Deja que el jugador elija la tecla
+> Para un atajo que el jugador pueda cambiar, usa la función de atajos de TSPE
+> en `tspe.ui`: [`hotkey_set`](./06-ui.mdx#hotkey_set) al cargar, y luego en tu
+> ventana el [`hotkey_field`](./06-ui.mdx#hotkey_field) predeterminado o tu
+> propio widget sobre [`hotkey_picker`](./06-ui.mdx#hotkey_picker). Se
+> encargan por ti de la espera, la comprobación y el cambio. `check_hotkey` y
+> `pause_hotkeys`, abajo, son las herramientas de bajo nivel que hay debajo.
+
+`tspe_hotkey_event` lleva `vk` y `modifiers`.
+
+```cpp
+static void on_toggle(const tspe_hotkey_event*, void*) { show = !show; }
+
+// in tspe_plugin_load: Ctrl+Shift+P
+if (!input->add_hotkey(self, 'P', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_toggle, nullptr))
+    core->log(self, TSPE_LOG_WARNING, "Ctrl+Shift+P is not available");
+```
+
+El mismo callback puede servir para varias teclas: distínguelas por
+`event->vk`.
+
+### check_hotkey
+
+```c
+int (*check_hotkey)(tspe_plugin* plugin, uint32_t vk, uint32_t modifiers, char* owner, uint32_t owner_size);
+```
+
+Hace la misma comprobación que `add_hotkey`, sin registrar nada, y dice por qué
+la rechazaría, para que un plugin muestre la respuesta de TSPE en lugar de
+copiar sus reglas, que pueden cambiar. Una herramienta de bajo nivel:
+[`hotkey_field`](./06-ui.mdx#hotkey_field) y
+[`hotkey_picker`](./06-ui.mdx#hotkey_picker) ya la usan.
+
+| Devuelve | Significado |
+| :--- | :--- |
+| `TSPE_HOTKEY_OK` (0) | `add_hotkey` la aceptaría. |
+| `TSPE_HOTKEY_TAKEN` (1) | Un plugin ya tiene la combinación. `owner` recibe su ID, que puede ser el tuyo. |
+| `TSPE_HOTKEY_TYPES_TEXT` (2) | La tecla escribe o edita texto: necesita `TSPE_KEY_CTRL` o `TSPE_KEY_ALT`. |
+| `TSPE_HOTKEY_INVALID` (3) | No es una tecla que TSPE acepte: `vk` es `0` o mayor que `0xFF`, o `modifiers` tiene bits desconocidos. |
+
+`owner` puede ser null. Es UTF-8, recortado para caber en `owner_size`.
+
+El ejemplo de selector de [`pause_hotkeys`](#pause_hotkeys) la usa.
+
+### pause_hotkeys
+
+```c
+tspe_handle (*pause_hotkeys)(tspe_plugin* plugin);
+```
+
+Una herramienta de bajo nivel para un campo de "pulsa la nueva tecla";
+[`hotkey_field`](./06-ui.mdx#hotkey_field) y
+[`hotkey_picker`](./06-ui.mdx#hotkey_picker) la usan por ti, y son el camino
+recomendado. Mientras el handle devuelto existe, no se dispara ningún atajo, ni
+de otro plugin ni tuyo, y cada tecla es de tu campo: TSPE oculta todas las
+teclas al juego y a su ImGui, así que ninguna ventana, menú o atajo (como
+Ctrl+Z en un campo de texto) reacciona a la tecla que se está eligiendo. Lee tú
+mismo el teclado, con `GetAsyncKeyState`.
+
+Llámala cuando el campo empiece a esperar una tecla, y
+`core->unregister(self, handle)` cuando termine. TSPE la quita si tu plugin se
+descarga. Mientras existe, TSPE no muestra mensajes en pantalla por tus atajos
+rechazados: tu campo se lo dice al jugador. Una tecla que sigue pulsada cuando
+termina la pausa solo se dispara cuando se vuelve a pulsar.
+
+Deja que Esc cancele la espera, como hace el campo ya hecho.
+
+Para cambiar un atajo, comprueba las nuevas teclas con
+[`check_hotkey`](#check_hotkey), y solo entonces quita el anterior y registra
+el nuevo. Si se rechaza, el atajo anterior se queda, y tu pantalla de ajustes
+dice por qué:
+
+```cpp title="Un selector de atajo"
+static tspe_handle hotkey, paused;
+static uint32_t hotkey_vk = 'P', hotkey_modifiers = TSPE_KEY_CTRL | TSPE_KEY_SHIFT;
+static char hotkey_note[128];  // shown under the field
+
+// The field is clicked: wait for a key. Read it each frame with GetAsyncKeyState; Esc cancels.
+static void start_waiting() {
+    if (!paused) paused = input->pause_hotkeys(self);
+}
+
+static void stop_waiting() {
+    if (paused) core->unregister(self, paused);
+    paused = 0;
+}
+
+// The player pressed a combination in the field.
+static void choose_hotkey(uint32_t vk, uint32_t modifiers) {
+    stop_waiting();
+    if (vk == hotkey_vk && modifiers == hotkey_modifiers) return;  // the one it has
+    char owner[64] = "";
+    switch (input->check_hotkey(self, vk, modifiers, owner, sizeof(owner))) {
+    case TSPE_HOTKEY_OK:
+        break;
+    case TSPE_HOTKEY_TAKEN:
+        snprintf(hotkey_note, sizeof(hotkey_note), "Used by '%s'. Hotkey unchanged.", owner);
+        return;
+    case TSPE_HOTKEY_TYPES_TEXT:
+        snprintf(hotkey_note, sizeof(hotkey_note), "That key types text: add Ctrl or Alt. Hotkey unchanged.");
+        return;
+    default:
+        snprintf(hotkey_note, sizeof(hotkey_note), "That key cannot be a hotkey. Hotkey unchanged.");
+        return;
+    }
+    if (hotkey) core->unregister(self, hotkey);
+    hotkey = input->add_hotkey(self, vk, modifiers, on_toggle, nullptr);
+    hotkey_vk = vk, hotkey_modifiers = modifiers;
+    hotkey_note[0] = 0;
+}
+```
+
+Llama a `stop_waiting()` también cuando el jugador cancele, o cuando se cierre
+tu ventana.
+
+## Tomar el input del juego
+
+### capture
+
+```c
+tspe_handle (*capture)(tspe_plugin* plugin, uint32_t what);
+```
+
+Toma el input del juego hasta `core->unregister(handle)` o hasta que el plugin
+se descarga. Mientras cualquier captura está activa, el juego no ve nada de ese
+input.
+
+| `what` | Toma |
+| :--- | :--- |
+| `TSPE_CAPTURE_MOUSE` | Movimiento, botones y rueda del mouse. Se muestra un cursor. |
+| `TSPE_CAPTURE_KEYBOARD` | Teclas y texto. |
+
+Las capturas se apilan: la más reciente es la dueña. Los atajos siguen
+disparándose durante una captura; [`pause_hotkeys`](#pause_hotkeys) los detiene
+para un selector de tecla.
+
+```cpp
+static tspe_handle capture;
+
+static void take_input() {
+    if (!capture) capture = input->capture(self, TSPE_CAPTURE_MOUSE | TSPE_CAPTURE_KEYBOARD);
+}
+static void give_back_input() {
+    if (capture) core->unregister(self, capture);
+    capture = 0;
+}
+```
+
+> [!WARNING] Devuélvelo siempre
+> Mientras tu captura está activa, el juego no recibe nada de ese input.
+> Libérala cuando se cierre tu ventana, no solo en el unload.
+
+### owns_capture
+
+```c
+int (*owns_capture)(tspe_plugin* plugin);
+```
+
+`1` si la captura más reciente pertenece a este plugin.
+
+```cpp
+// Another plugin opened its window over ours: wait until it closes.
+if (!input->owns_capture(self)) return;
+```
+
+### mouse
+
+```c
+void (*mouse)(tspe_mouse_state* out);
+```
+
+El estado del mouse en este frame. Pon primero `out->struct_size` a
+`sizeof(tspe_mouse_state)`: si es demasiado pequeño, no se escribe nada.
+
+| Campo | Significado |
+| :--- | :--- |
+| `x`, `y` | El cursor, en píxeles del back buffer. |
+| `dx`, `dy` | El movimiento en este frame, en cuentas brutas del mouse. |
+| `wheel` | Los pasos de la rueda en este frame. |
+| `buttons[5]` | `1` = pulsado: izquierdo, derecho, central, x1, x2. |
+| `captured` | Las flags `TSPE_CAPTURE_*` activas ahora, de cualquier plugin. |
+
+```cpp
+static void on_render(const tspe_frame*, void*) {
+    tspe_mouse_state m = {sizeof(tspe_mouse_state)};
+    input->mouse(&m);
+    if (m.buttons[0] && input->owns_capture(self)) {
+        // left button held at (m.x, m.y) while our capture owns the mouse
+    }
+}
+```
+
+Un plugin con UI lee el mouse a través de ImGui (`ImGui::GetIO()`).
+
+### on_message
+
+```c
+tspe_handle (*on_message)(tspe_plugin* plugin, tspe_message_fn fn, void* user);
+typedef void (*tspe_message_fn)(const tspe_message* message, void* user);
+```
+
+Los mensajes de teclado y de texto de la ventana del juego (`hwnd`, `msg`,
+`wparam`, `lparam`), que solo se entregan mientras el teclado está capturado.
+Un plugin con UI no lo necesita: el juego le pasa esas teclas a su ImGui.
+
+```cpp
+#include <windows.h>
+
+static void on_message(const tspe_message* m, void*) {
+    if (m->msg == WM_CHAR) {
+        // a typed character: (wchar_t)m->wparam
+    }
+}
+
+// in tspe_plugin_load:
+input->on_message(self, on_message, nullptr);
+```

@@ -1,0 +1,32 @@
+---
+title: Limitaciones
+description: Lo que TSPE todavía no soporta y lo que pasa después de una actualización del juego.
+order: 5
+---
+
+## Solo DirectX 11
+
+TSPE funciona con el renderizador predeterminado del juego, DirectX 11. Con
+cualquier otro renderizador, los plugins de TSPE no funcionan. Si cambiaste el
+renderizador en las opciones de inicio del juego, quita esa opción para usarlos.
+
+## Windows, 64 bits
+
+TSPE funciona donde funciona el juego en Windows, 64 bits. Otros sistemas no
+están soportados.
+
+## Después de una actualización del juego
+
+Una actualización del juego puede dejar algunas funciones de TSPE no
+disponibles hasta que TSPE se actualice. Cuando pasa, solo esas funciones se
+apagan, y TSPE dice cuáles en su log; el resto de TSPE y tus plugins siguen
+funcionando. Un plugin que necesita una función apagada puede hacer menos
+hasta entonces.
+
+## Un plugin todavía puede tirar el juego
+
+TSPE apaga un plugin que falla dentro de su propio código, y el juego sigue
+funcionando. No puede deshacer el daño que un plugin hizo antes de fallar, así
+que un plugin defectuoso todavía puede tirar el juego más tarde. Si el juego se
+cierra con plugins instalados, vuelve a intentarlo con un plugin a la vez para
+encontrar cuál es.

@@ -1,0 +1,131 @@
+---
+title: Puntos de entrada
+description: Las tres exportaciones de un plugin, tspe_plugin_info, tspe_host y cómo obtener una interfaz.
+order: 1
+---
+
+Header: `tspe/tspe.h`. Toda estructura empieza con `struct_size`; consulta en
+[Versiones](../02-plugin-authors/09-versions.mdx) cómo se usa.
+
+## Reglas para todas las funciones
+
+- **Hilo principal.** Llama a TSPE desde `tspe_plugin_load`,
+  `tspe_plugin_unload` o un callback, que se ejecutan todos en el hilo
+  principal del juego. Una función que también funciona desde tus propios hilos
+  lo dice; hoy solo es [`core->log`](./02-core.mdx#log). Llamada desde otro
+  hilo, una función se niega (devuelve `0` o no hace nada) y escribe por qué en
+  tu log.
+- **UTF-8.** Todas las cadenas, de entrada y de salida, son UTF-8.
+- **Las cadenas que devuelve TSPE** siguen siendo válidas hasta que tu plugin
+  se descarga, salvo que la función diga otra cosa. Las cadenas que le pasas a
+  TSPE se copian.
+
+## Exportaciones
+
+Un plugin exporta estas tres funciones. `TSPE_PLUGIN_EXPORT` las declara con
+enlace C y `__declspec(dllexport)`.
+
+### tspe_plugin_query
+
+```c
+TSPE_PLUGIN_EXPORT const tspe_plugin_info* tspe_plugin_query(void);
+```
+
+Describe el plugin. Se llama antes de `tspe_plugin_load`, y puede llamarse sin
+cargar el plugin: sin efectos secundarios. Devuelve un puntero a
+almacenamiento estático.
+
+### tspe_plugin_load
+
+```c
+TSPE_PLUGIN_EXPORT int tspe_plugin_load(const tspe_host* host);
+```
+
+Arranca el plugin: pide las interfaces y registra los callbacks aquí. Devuelve
+`0` si todo va bien; cualquier otro valor significa que el plugin no arrancó:
+TSPE quita lo que haya registrado, escribe el valor en el log y muestra el
+plugin como `refused`. En ese caso no se llama a `tspe_plugin_unload`, así que
+libera lo que creaste tú antes de volver.
+
+### tspe_plugin_unload
+
+```c
+TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void);
+```
+
+Detiene el plugin. Detén y espera (join) tus propios hilos y libera lo que
+creaste tú. Luego TSPE quita todo lo que registró el plugin y libera la DLL.
+También se llama cuando el juego se cierra: consulta
+[`game_exiting`](./02-core.mdx#game_exiting).
+
+## tspe_plugin_info
+
+```c
+typedef struct tspe_plugin_info {
+    uint32_t struct_size;
+    const char* id;
+    const char* name;
+    uint32_t version;
+    uint32_t min_tspe_version;
+    int32_t priority;
+} tspe_plugin_info;
+```
+
+| Campo | Significado |
+| :--- | :--- |
+| `struct_size` | `sizeof(tspe_plugin_info)`. |
+| `id` | ID único: de 1 a 63 letras, dígitos, `_`, `-`, `.`; se compara sin distinguir mayúsculas de minúsculas. La DLL debe llamarse `<id>.dll`. Consulta los IDs reservados en [El ID del plugin](../02-plugin-authors/08-conventions.mdx#el-id-del-plugin). |
+| `name` | Nombre visible. |
+| `version` | La versión del plugin, `TSPE_MAKE_VERSION(...)`. |
+| `min_tspe_version` | El TSPE más antiguo en el que funciona el plugin, normalmente `TSPE_VERSION`. |
+| `priority` | Orden de llamada: el menor va primero; los empates, por ID. `0` es un buen valor por defecto. |
+
+## tspe_host
+
+```c
+typedef struct tspe_host {
+    uint32_t struct_size;
+    uint32_t tspe_version;
+    tspe_plugin* self;
+    const void* (*get_interface)(const char* name, uint32_t version);
+} tspe_host;
+```
+
+| Campo | Significado |
+| :--- | :--- |
+| `tspe_version` | La versión del TSPE en ejecución. |
+| `self` | El handle de este plugin. Pásalo en cada llamada de la API que reciba un `tspe_plugin*`. |
+| `get_interface` | Devuelve una tabla de interfaz, o `NULL` si este TSPE no tiene esa versión de la interfaz. Una tabla sigue siendo válida hasta que tu plugin se descarga. |
+
+### Interfaces
+
+| Nombre | Versión | Tabla | Página |
+| :--- | :--- | :--- | :--- |
+| `TSPE_CORE_INTERFACE` (`"tspe.core"`) | `TSPE_CORE_INTERFACE_V1` | `tspe_core_v1` | [Core](./02-core.mdx) |
+| `TSPE_INPUT_INTERFACE` (`"tspe.input"`) | `TSPE_INPUT_INTERFACE_V1` | `tspe_input_v1` | [Input](./03-input.mdx) |
+| `TSPE_CONSOLE_INTERFACE` (`"tspe.console"`) | `TSPE_CONSOLE_INTERFACE_V1` | `tspe_console_v1` | [Console](./04-console.mdx) |
+| `TSPE_PROFILE_INTERFACE` (`"tspe.profile"`) | `TSPE_PROFILE_INTERFACE_V1` | `tspe_profile_v1` | [Profile](./05-profile.mdx) |
+| `TSPE_UI_INTERFACE` (`"tspe.ui"`) | `TSPE_UI_INTERFACE_V1` | `tspe_ui_v1` | [UI](./06-ui.mdx) |
+
+```c
+const tspe_core_v1* core =
+    (const tspe_core_v1*)host->get_interface(TSPE_CORE_INTERFACE, TSPE_CORE_INTERFACE_V1);
+```
+
+Los nombres que empiezan por `tspe.` son de TSPE.
+
+## Tipos comunes
+
+| Tipo | Significado |
+| :--- | :--- |
+| `tspe_plugin` | Opaco: uno por plugin cargado. |
+| `tspe_handle` | Un registro (`uint64_t`). `0` significa que falló. Quita uno antes de tiempo con [`unregister`](./02-core.mdx#unregister); TSPE quita el resto cuando el plugin se descarga. |
+| `tspe_log_level` | `TSPE_LOG_DEBUG` (0), `TSPE_LOG_INFO` (1), `TSPE_LOG_WARNING` (2), `TSPE_LOG_ERROR` (3). |
+
+## Macros de versión
+
+| Macro | Significado |
+| :--- | :--- |
+| `TSPE_MAKE_VERSION(major, minor, patch)` | Empaqueta una versión en un `uint32_t`. |
+| `TSPE_VERSION_MAJOR(v)`, `TSPE_VERSION_MINOR(v)`, `TSPE_VERSION_PATCH(v)` | La desempaquetan. |
+| `TSPE_VERSION` | La versión de TSPE que describen los headers. |

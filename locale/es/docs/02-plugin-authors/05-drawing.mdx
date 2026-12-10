@@ -1,0 +1,177 @@
+---
+title: Dibujar sobre la imagen del juego
+description: Dibuja formas y texto sobre el juego con ImGui, o directamente con DirectX 11, y sobrevive a un cambio de tamaño.
+order: 5
+related:
+  - ./03-plugin-with-ui.mdx
+  - ../03-api-reference/02-core.mdx
+  - ../03-api-reference/06-ui.mdx
+---
+
+Hay dos formas de dibujar sobre el juego. Empieza por la primera: cubre
+formas, líneas, imágenes y texto, y TSPE y el juego se encargan de la GPU.
+
+| | Draw lists de ImGui | DirectX 11 |
+| :--- | :--- | :--- |
+| Compila con | `tspe_ui_plugin()` | `tspe_plugin()`, enlazando `d3d11` |
+| Registra | `ui->on_draw` | `core->on_render` |
+| Te encargas de | Nada en la GPU | Tus objetos de GPU, el estado del pipeline, los cambios de tamaño |
+| Sirve para | Overlays tipo HUD, marcadores, texto | Efectos que ImGui no puede dibujar |
+
+## Con las draw lists de ImGui
+
+Una draw list de ImGui dibuja sin ventana. La lista de fondo queda debajo de
+todas las ventanas de ImGui, incluida la consola del juego, y encima de la
+imagen del juego.
+
+```cpp title="overlay.cpp" lineNumbers
+#include "tspe/tspe_ui.h"
+
+static const tspe_ui_v1* ui;
+static tspe_plugin* self;
+
+static void draw(const tspe_frame*, void*) {
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    ImVec2 screen = ImGui::GetIO().DisplaySize;      // ImGui's own coordinates
+    ImVec2 a(screen.x - 240.0f, 40.0f), b(screen.x - 20.0f, 84.0f);
+    dl->AddRectFilled(a, b, IM_COL32(0, 0, 0, 160), 6.0f);
+    dl->AddText(ImVec2(a.x + 12.0f, a.y + 14.0f), IM_COL32(255, 255, 255, 255), "Hello over the game");
+}
+
+// in tspe_plugin_load, after asking for tspe.ui:
+// ui->on_draw(self, draw, nullptr);
+```
+
+Usa `ImGui::GetIO().DisplaySize` para las posiciones, no el `width` y el
+`height` del frame: ImGui tiene sus propias coordenadas, que el juego escala a
+la pantalla.
+
+`ImGui::GetForegroundDrawList()` dibuja encima de todas las ventanas de ImGui.
+Resérvala para cosas que nunca deben quedar ocultas, como una guía de
+arrastre.
+
+## Con DirectX 11
+
+`core->on_render` te llama una vez por frame, justo antes de que se muestre la
+imagen del juego, con el device, el immediate context y la swap chain del
+juego. Cada objeto de GPU que creas es tuyo, y compartes el context con el
+juego.
+
+```mermaid title="Los objetos de GPU de un plugin DirectX 11"
+stateDiagram-v2
+    [*] --> None: tspe_plugin_load
+    None --> Ready: first on_render creates them
+    Ready --> None: on_before_resize releases them
+    Ready --> [*]: tspe_plugin_unload releases them
+```
+
+::::steps
+
+### Crea tus objetos en el primer frame
+
+El device está en el frame. Crea lo que necesitas la primera vez que dibujes, y
+de nuevo después de un cambio de tamaño.
+
+```cpp title="draw.cpp" lineNumbers
+#include <d3d11_1.h>
+#include "tspe/tspe.h"
+
+static const tspe_core_v1* core;
+static tspe_plugin* self;
+static ID3D11RenderTargetView* rtv;  // points at the game's back buffer
+
+static bool create_rtv(const tspe_frame* f) {
+    auto swapchain = (IDXGISwapChain*)f->dx11->swapchain;
+    auto device = (ID3D11Device*)f->dx11->device;
+    ID3D11Texture2D* back = nullptr;
+    if (FAILED(swapchain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&back))) return false;
+    HRESULT hr = device->CreateRenderTargetView(back, nullptr, &rtv);
+    back->Release();
+    return SUCCEEDED(hr);
+}
+
+static void release_rtv() {
+    if (rtv) {
+        rtv->Release();
+        rtv = nullptr;
+    }
+}
+```
+
+### Dibuja, y deja el pipeline como lo encontraste
+
+Comprueba primero el backend. Luego dibuja. Todo lo que cambias en el context
+(render targets, viewports, shaders, buffers, estados de blend y de
+rasterizer) también es estado del juego: déjalo como estaba.
+
+```cpp title="draw.cpp" lineNumbers startLine=25
+static void on_render(const tspe_frame* f, void*) {
+    if (f->backend != TSPE_BACKEND_DX11) return;
+    if (!rtv && !create_rtv(f)) return;
+    auto ctx = (ID3D11DeviceContext*)f->dx11->context;
+
+    // Keep what the game had bound.
+    ID3D11RenderTargetView* old_rtv = nullptr;
+    ID3D11DepthStencilView* old_dsv = nullptr;
+    ctx->OMGetRenderTargets(1, &old_rtv, &old_dsv);
+
+    ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    // ... your draw calls ...
+
+    // Put it back, and release the references the Get call gave you.
+    ctx->OMSetRenderTargets(1, &old_rtv, old_dsv);
+    if (old_rtv) old_rtv->Release();
+    if (old_dsv) old_dsv->Release();
+}
+```
+
+Si solo necesitas un rectángulo relleno, `ID3D11DeviceContext1::ClearView` no
+cambia ningún estado del pipeline. El `examples/hello_plugin` del SDK dibuja
+su cuadrado así.
+
+### Libera antes de un cambio de tamaño
+
+Cuando la ventana cambia de tamaño, los back buffers se reemplazan. Una view que
+todavía apunta a los anteriores impide el cambio de tamaño. Libera en el
+"before"; el siguiente frame los vuelve a crear.
+
+```cpp title="draw.cpp" lineNumbers startLine=44
+static void before_resize(const tspe_frame*, void*) { release_rtv(); }
+
+TSPE_PLUGIN_EXPORT int tspe_plugin_load(const tspe_host* host) {
+    self = host->self;
+    core = (const tspe_core_v1*)host->get_interface(TSPE_CORE_INTERFACE, TSPE_CORE_INTERFACE_V1);
+    if (!core) return 1;
+    core->on_render(self, on_render, nullptr);
+    core->on_before_resize(self, before_resize, nullptr);
+    return 0;
+}
+```
+
+### Libera en el unload, salvo al cerrar el juego
+
+TSPE quita tus callbacks, pero tus objetos de GPU son tuyos. Cuando el juego se
+está cerrando, sáltalo: el device va a desaparecer.
+
+```cpp title="draw.cpp" lineNumbers startLine=55
+TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void) {
+    if (!core->game_exiting()) release_rtv();
+}
+```
+
+::::
+
+> [!WARNING] Todo lo del frame pertenece al juego
+> Nunca llames a `Release` sobre el device, el context ni la swap chain del
+> frame, y no los guardes entre frames: tómalos del frame cada vez.
+
+Las cuatro partes de arriba forman un solo `draw.cpp`. Añade
+`tspe_plugin_info` y `tspe_plugin_query` como en
+[tu primer plugin](./02-first-plugin.mdx), compílalo con `tspe_plugin()` y
+enlaza Direct3D:
+
+```diff title="CMakeLists.txt"
+ add_library(myplugin SHARED draw.cpp)
+ tspe_plugin(myplugin myplugin)
++target_link_libraries(myplugin PRIVATE d3d11)
+```

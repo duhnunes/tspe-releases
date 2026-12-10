@@ -1,0 +1,97 @@
+---
+title: Profile
+description: tspe.profile — el perfil del jugador, cuándo cambia y una carpeta de datos por perfil.
+order: 5
+related:
+  - ../02-plugin-authors/04-saving-data.mdx
+---
+
+```c
+const tspe_profile_v1* profiles =
+    (const tspe_profile_v1*)host->get_interface(TSPE_PROFILE_INTERFACE, TSPE_PROFILE_INTERFACE_V1);
+```
+
+El juego ya activa un perfil en la pantalla de inicio (el último usado) y de
+nuevo cada vez que el jugador elige otro. Cada plugin tiene una carpeta propia
+por perfil, dentro de la carpeta de TSPE, nunca dentro de las carpetas de
+perfil del juego:
+
+```
+Documents\<game>\.tspe\<plugin id>\profiles\<profile folder>\
+```
+
+### available
+
+```c
+int (*available)(void);
+```
+
+`1` si TSPE puede saber cuándo se activa un perfil en esta versión del juego.
+Una actualización del juego puede dejarlo no disponible hasta que TSPE se
+actualice. Sin esto, `current()` devuelve `0` y `on_profile` nunca se llama:
+conserva los valores predeterminados del propio plugin.
+
+### current
+
+```c
+int (*current)(tspe_plugin* plugin, tspe_profile* out);
+```
+
+El perfil activo ahora: rellena `*out` y devuelve `1`, o devuelve `0` si el
+juego todavía no activó ninguno. Pon `out->struct_size` primero.
+
+```cpp
+tspe_profile p = {sizeof(tspe_profile)};
+if (profiles->current(self, &p)) {
+    // p.name, p.data_dir, ...
+}
+```
+
+### on_profile
+
+```c
+tspe_handle (*on_profile)(tspe_plugin* plugin, tspe_profile_fn fn, void* user);
+typedef void (*tspe_profile_fn)(const tspe_profile* profile, void* user);
+```
+
+Llama a `fn` cada vez que el juego activa un perfil, también cuando vuelve a
+activar el mismo. Hilo principal, entre frames. Un plugin cargado después de
+que se activara un perfil no recibe la llamada de ese perfil: pregunta a
+`current()` al cargar.
+
+```cpp
+static void on_profile(const tspe_profile* p, void*) {
+    logf(TSPE_LOG_INFO, "profile '%s' set, data in %s", p->name, p->data_dir);
+}
+
+// in tspe_plugin_load:
+profiles->on_profile(self, on_profile, nullptr);
+tspe_profile now = {sizeof(tspe_profile)};
+if (profiles->current(self, &now)) on_profile(&now, nullptr);
+```
+
+La guía: [Guardar ajustes y datos](../02-plugin-authors/04-saving-data.mdx#datos-por-perfil).
+
+## tspe_profile
+
+Las cadenas siguen siendo válidas durante toda la sesión de juego.
+
+| Campo | Significado |
+| :--- | :--- |
+| `kind` | `TSPE_PROFILE_LOCAL`, `TSPE_PROFILE_STEAM_CLOUD` o `TSPE_PROFILE_OTHER` (un tipo que TSPE no conoce). |
+| `name` | El nombre del perfil, como lo muestra el juego. |
+| `folder` | El nombre que el juego le da a su carpeta: el nombre en hexadecimal. |
+| `data_dir` | La carpeta de este plugin para este perfil, ya creada, terminada en barra invertida. |
+| `game_dir` | La carpeta del juego para el propio perfil (`profile.sii`, `config.cfg`, `save\`). `""` si se desconoce. |
+| `game_local_dir` | La parte del perfil que se queda en esta computadora (`config_local.cfg`, `controls.sii`). `""` si se desconoce. |
+
+`game_dir` y `game_local_dir` terminan en barra invertida:
+
+| Tipo | `game_dir` | `game_local_dir` |
+| :--- | :--- | :--- |
+| Local | `Documents\<game>\profiles\<folder>\` | lo mismo que `game_dir` |
+| Steam Cloud | `<Steam>\userdata\<user>\<app id>\remote\profiles\<folder>\` (lo que sincroniza Steam) | `Documents\<game>\steam_profiles\<folder>\` |
+
+> [!WARNING]
+> `game_dir` y `game_local_dir` son archivos del jugador. Léelos si lo
+> necesitas; nunca escribas ahí. Guarda tus propios datos en `data_dir`.
