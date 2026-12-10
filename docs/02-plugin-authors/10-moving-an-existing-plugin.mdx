@@ -1,0 +1,411 @@
+---
+title: Moving a game plugin to TSPE
+description: Bring a game plugin (an SCS SDK plugin) that already draws its own Dear ImGui window onto TSPE, and keep its look.
+order: 10
+prerequisites:
+  - ./03-plugin-with-ui.mdx
+related:
+  - ../03-api-reference/06-ui.mdx
+  - ../03-api-reference/03-input.mdx
+---
+
+This page is for a game plugin that already works without TSPE: a DLL that hooks the
+game's DirectX 11, runs its own Dear ImGui with its own theme, and reads the
+mouse and keyboard itself. On TSPE, the hooks, the renderer and the input code
+go away. The look stays: your theme code keeps working, it only moves.
+
+## What changes
+
+| Your plugin has | On TSPE | Your look |
+| :--- | :--- | :--- |
+| Hooks on the swap chain, `imgui_impl_dx11`, `imgui_impl_win32` | [`ui->on_draw`](../03-api-reference/06-ui.mdx#on_draw): your windows go into the game's own ImGui | Unchanged |
+| Its own ImGui context and `imgui.cpp`, any version | The game's ImGui, 1.91.9b, from `tspe_ui.dll` | Unchanged, after [step 7](#7-match-imgui-1919b) |
+| A theme set once on `ImGui::GetStyle()` | The same theme, pushed around your drawing | Unchanged, if you push it ([step 4](#4-keep-your-theme)) |
+| `io.Fonts->AddFontFromFileTTF` | [`ui->add_font`](../03-api-reference/06-ui.mdx#add_font), one font per size | Unchanged |
+| Its own scaling to the screen height | Nothing: the game scales its ImGui | Unchanged |
+| A window procedure hook, a virtual cursor | [`input->capture`](../03-api-reference/03-input.mdx#capture) and the game's cursor | Unchanged |
+| A polled or hooked hotkey, and its key picker | [`ui->hotkey_set`](../03-api-reference/06-ui.mdx#hotkey_set) and [`ui->hotkey_picker`](../03-api-reference/06-ui.mdx#hotkey_picker) | Your picker's look is unchanged |
+| A frozen cursor while dragging | [`ui->hold_cursor`](../03-api-reference/06-ui.mdx#hold_cursor) | — |
+| A telemetry plugin entry (`scs_telemetry_init`) in `plugins\` | `tspe_plugin_load`, in a folder of its own: `tspe\<id>\` | — |
+| Helper DLLs and assets next to the plugin | The same folder, `tspe\<id>\` | — |
+
+> [!WARNING] The ImGui is shared
+> Your windows live in the same ImGui as the game's console and every other
+> plugin. Anything you change globally (the style, `io.FontDefault`, `io` flags)
+> changes theirs too. The steps below keep every change inside your own
+> drawing.
+
+## Migrate step by step
+
+### 1. Build against the SDK
+
+Drop your copy of Dear ImGui, its backends and your hook library. Build with
+`tspe_ui_plugin()` from [A plugin with a window](./03-plugin-with-ui.mdx#build-setup):
+
+```diff title="CMakeLists.txt"
+-add_library(minhook STATIC ...)
+-add_library(imgui STATIC
+-  ${TP}/imgui/imgui.cpp
+-  ${TP}/imgui/imgui_draw.cpp
+-  ${TP}/imgui/imgui_tables.cpp
+-  ${TP}/imgui/imgui_widgets.cpp
+-  ${TP}/imgui/backends/imgui_impl_win32.cpp
+-  ${TP}/imgui/backends/imgui_impl_dx11.cpp)
+-
+-add_library(myplugin SHARED plugin.cpp overlay_dx11.cpp input.cpp hotkey.cpp app.cpp theme.cpp)
+-target_link_libraries(myplugin PRIVATE minhook imgui d3d11 dxgi dinput8)
++add_library(myplugin SHARED plugin.cpp app.cpp theme.cpp)
++tspe_ui_plugin(myplugin myplugin)
+```
+
+The files that only existed to hook the game (the overlay, the input capture,
+the hotkey polling) are gone. Your UI code (`app.cpp`, `theme.cpp` here)
+stays.
+
+`imgui_internal.h` is in the SDK too, and `tspe_ui.dll` exports ImGui's
+internal functions, so custom widgets built on `ItemAdd` or `ButtonBehavior`
+keep working.
+
+### 2. Replace the plugin entry
+
+TSPE loads your plugin from a folder of its own, `bin\win_x64\tspe\<id>\<id>.dll`,
+and calls `tspe_plugin_load` instead of `scs_telemetry_init`. Everything your plugin
+ships goes in that folder too; helper DLLs it imports are found there.
+
+```diff title="plugin.cpp"
+-SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version, const scs_telemetry_init_params_t* const params)
+-{
+-    const auto* p = static_cast<const scs_telemetry_init_params_v101_t*>(params);
+-    app::start(p->common.game_id);
+-    overlay::set_client({app::frame, app::draw});
+-    if (!overlay::install()) return SCS_RESULT_generic_error;
+-    return SCS_RESULT_ok;
+-}
++TSPE_PLUGIN_EXPORT int tspe_plugin_load(const tspe_host* host) {
++    self = host->self;
++    core = (const tspe_core_v1*)host->get_interface(TSPE_CORE_INTERFACE, TSPE_CORE_INTERFACE_V1);
++    input = (const tspe_input_v1*)host->get_interface(TSPE_INPUT_INTERFACE, TSPE_INPUT_INTERFACE_V1);
++    ui = (const tspe_ui_v1*)host->get_interface(TSPE_UI_INTERFACE, TSPE_UI_INTERFACE_V1);
++    if (!core || !input || !ui || ui->imgui_version_num != TSPE_UI_IMGUI_VERSION_NUM) return 1;
++    app::start(core->game());
++    ui->on_draw(self, draw, nullptr);
++    return 0;
++}
+
+-SCSAPI_VOID scs_telemetry_shutdown(void)
+-{
+-    overlay::uninstall();
+-    app::stop();
+-}
++TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void) { app::stop(); }
+```
+
+Add `tspe_plugin_info` and `tspe_plugin_query` as in
+[your first plugin](./02-first-plugin.mdx). Your ID becomes the DLL's name and the
+prefix of your console commands.
+
+### 3. Draw in the game's frame
+
+Your render hook created the ImGui frame and rendered it. Now the game does
+both, and calls you in between:
+
+```diff title="plugin.cpp"
+-void render_frame(IDXGISwapChain* sc) {
+-    if (!g_imgui_ready && !init_for(sc)) return;
+-    poll_hotkey();
+-    if (!g_visible) return;
+-    ImGui_ImplDX11_NewFrame();
+-    ImGui_ImplWin32_NewFrame();
+-    feed_virtual_mouse();
+-    ImGui::NewFrame();
+-    app::draw();
+-    ImGui::Render();
+-    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+-}
++static void draw(const tspe_frame* frame, void*) {
++    if (!visible) return;
++    theme::push();
++    app::draw();
++    theme::pop();
++}
+```
+
+`ImGui::CreateContext`, `NewFrame`, `Render` and the backends never appear in
+a TSPE plugin.
+
+### 4. Keep your theme
+
+Most themes set `ImGui::GetStyle()` once, after `CreateContext`. In the shared
+ImGui that would restyle the game's console and every other plugin. Build your
+style in an `ImGuiStyle` of your own instead, and push all of it around your
+drawing:
+
+```diff title="theme.cpp"
+-void apply(float display_height) {
+-    ImGuiStyle& s = ImGui::GetStyle();
+-    s = ImGuiStyle();
++static ImGuiStyle g_style;  // the plugin's look, built once
++
++void build() {
++    ImGuiStyle& s = g_style;
++    s = ImGuiStyle();
+     s.WindowRounding = s.ChildRounding = s.FrameRounding = 0;
+     s.WindowPadding = ImVec2(14, 12);
+     s.FramePadding = ImVec2(10, 6);
+     // ... every line of your theme, unchanged ...
+     s.Colors[ImGuiCol_WindowBg] = c(kWindow);
+     s.Colors[ImGuiCol_Button] = c(kValue);
+-    s.FontScaleMain = std::clamp(display_height / 1080.0f, 1.0f, 2.0f);
+-    s.ScaleAllSizes(s.FontScaleMain);
+ }
+```
+
+Then push every color and every style variable, and pop them after:
+
+```cpp title="theme.cpp"
+#include "imgui_internal.h"  // GetStyleVarInfo
+
+void push() {
+    for (int i = 0; i < ImGuiCol_COUNT; ++i) ImGui::PushStyleColor(i, g_style.Colors[i]);
+    for (int i = 0; i < ImGuiStyleVar_COUNT; ++i) {
+        const ImGuiStyleVarInfo* info = ImGui::GetStyleVarInfo(i);
+        const float* v = (const float*)info->GetVarPtr(&g_style);
+        if (info->Count == 1) ImGui::PushStyleVar(i, v[0]);
+        else ImGui::PushStyleVar(i, ImVec2(v[0], v[1]));
+    }
+    if (ImFont* f = ui->font(body_font)) ImGui::PushFont(f);
+}
+
+void pop() {
+    if (ui->font(body_font)) ImGui::PopFont();
+    ImGui::PopStyleVar(ImGuiStyleVar_COUNT);
+    ImGui::PopStyleColor(ImGuiCol_COUNT);
+}
+```
+
+Call `build()` once, in `tspe_plugin_load`.
+
+> [!NOTE] Why push, and not swap the whole style
+> Copying your `ImGuiStyle` over the game's and back looks simpler. But if your
+> plugin crashes halfway, TSPE turns it off and closes what it left open by
+> unwinding ImGui's stacks. A pushed style is on those stacks and goes away; a
+> copied style would stay, and the game's console would keep your look.
+
+The style variables cover the fields themes set: colors, paddings, spacings,
+roundings, border sizes, scroll bar and grab sizes, alignments. A field with no
+style variable, such as `AntiAliasedLines` or `WindowMenuButtonPosition`, keeps
+the game's value.
+
+### 5. Fonts: one per size
+
+Ask TSPE for your fonts in `tspe_plugin_load`. The game builds its fonts once, at
+start, and TSPE adds yours to them. Use them with
+`ui->font(id)`, every time you draw:
+
+```diff title="theme.cpp"
+-ImFont* body = io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/seguisb.ttf", 16.0f);
+-g_bold = io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeuib.ttf", 16.0f);
+-io.FontDefault = body;
++tspe_ui_font_desc d = {sizeof(tspe_ui_font_desc), "seguisb.ttf", 16.0f, TSPE_UI_GLYPHS_LATIN};
++body_font = ui->add_font(self, &d);
++d.file = "segoeuib.ttf";
++bold_font = ui->add_font(self, &d);
++d.size = 21.0f;
++title_font = ui->add_font(self, &d);
+```
+
+- **Do not set `io.FontDefault`**: it is the game's. Push your body font in
+  `theme::push()`, as above.
+- **ImGui 1.91 has no font sizes at draw time.** `PushFont(font, size)` is
+  1.92. Ask for each size you use, and push that font.
+- **A font file you ship** goes in your plugin's folder: `"fonts/title.ttf"` is
+  read from `tspe\<id>\fonts\title.ttf`.
+- `ui->font(id)` is null until the game has built its fonts, and for a font
+  asked after that (it comes at the next game start). Keep a fallback: skip
+  the push.
+
+```diff title="app.cpp"
+-if (g_bold) ImGui::PushFont(g_bold, ImGui::GetStyle().FontSizeBase * 1.3f);
++ImFont* title = ui->font(title_font);
++if (title) ImGui::PushFont(title);
+ ImGui::TextUnformatted(text);
+-if (g_bold) ImGui::PopFont();
++if (title) ImGui::PopFont();
+```
+
+### 6. Drop your own scaling
+
+The game scales its ImGui to the screen, and your windows with it. Sizes are in
+the game's ImGui units, the size things have on a 1920x1080 screen. If your
+plugin scaled its sizes by the screen height, remove that: on a 1080-line screen
+your plugin already looked the way you designed it, and now it looks that way on
+every screen.
+
+Two things still need a look:
+
+- **Positions you saved in screen pixels**, such as the window's place from an
+  earlier version. Convert them once, or clamp them to
+  `ImGui::GetIO().DisplaySize`.
+- **Drawing that must match real pixels**, such as marking a region of the
+  screen. The frame gives the back buffer's size:
+
+```cpp
+static void draw(const tspe_frame* f, void*) {
+    ImVec2 ui_size = ImGui::GetIO().DisplaySize;
+    float to_ui = ui_size.x / (float)f->width;  // back-buffer pixels -> ImGui units
+    // a region at pixel x 1920 starts at ImGui x 1920 * to_ui
+}
+```
+
+### 7. Match ImGui 1.91.9b
+
+Every step on this page works whatever ImGui version your plugin used. What
+changes is the list of calls to fix: build, and the compiler shows them.
+
+:::tabs
+
+### 1.92
+
+Most plugins today are built with 1.92, which is newer than the game's ImGui.
+What 1.92 has and 1.91.9b does not:
+
+| 1.92 | In 1.91.9b |
+| :--- | :--- |
+| `PushFont(font, size)` | `PushFont(font)`, a font per size (above) |
+| `style.FontSizeBase`, `style.FontScaleMain`, `style.FontScaleDpi` | Not there: the font's own size, and no scaling (above) |
+| `io.Fonts->AddFontDefaultVector()`, `GetFontBaked()` | Not there: fonts through `add_font` (above) |
+| `ImGuiCol_TreeLines`, `ImGuiCol_UnsavedMarker`, `ImGuiCol_InputTextCursor`, `ImGuiCol_CheckboxSelectedBg`, `ImGuiCol_DragDropTargetBg` | Not there: remove those lines |
+| `ImGuiTreeNodeFlags_DrawLines*` | Not there: remove the flag |
+
+Your theme may also set style fields 1.91.9b does not have: `ImageRounding`,
+`MenuItemRounding`, `SelectableRounding`, `ScrollbarPadding`, `SeparatorSize`,
+`TabMinWidthBase`, `TabMinWidthShrink`, `TreeLinesSize`, `TreeLinesRounding`,
+`DragDropTargetRounding`, `InputTextCursorSize`. Remove those lines.
+
+> [!NOTE] What this costs your look
+> The details those fields drew (rounded menu items and selectables, tree
+> lines, the scroll bar's padding) take 1.91.9b's own look. Colors, paddings,
+> spacings, the other roundings and your fonts stay yours.
+
+### 1.91.9b
+
+The game's own version: nothing to fix here.
+
+### Older
+
+Most of your code builds as it is. Names that changed since then still work
+in 1.91.9b, such as `ImGuiCol_TabActive` (now `ImGuiCol_TabSelected`),
+`ImGuiChildFlags_Border` or `GetContentRegionMax()`.
+
+Before 1.87, ImGui read keys by your own key codes. That is gone, and so is the
+old `ImageButton`:
+
+| Before 1.87 | 1.91.9b |
+| :--- | :--- |
+| `io.KeysDown[...]`, `io.KeyMap[...]`, `IsKeyPressed(VK_SPACE)` | `IsKeyDown(ImGuiKey_Space)`, `IsKeyPressed(ImGuiKey_A)` |
+| `ImageButton(texture, size, ...)` | `ImageButton("id", texture, size, ...)`: an ID first |
+
+:::
+
+### 8. Input through TSPE
+
+Your window procedure hook, raw input and virtual cursor go away. While your
+window is open, take the mouse and keyboard from the game; the game's own
+cursor then moves your ImGui:
+
+```diff title="plugin.cpp"
+-void apply_visibility(bool v) {
+-    g_visible = v;
+-    input::set_capture(v);
+-}
++static tspe_handle capture;
++
++static void set_visible(bool v) {
++    visible = v;
++    if (v && !capture) capture = input->capture(self, TSPE_CAPTURE_MOUSE | TSPE_CAPTURE_KEYBOARD);
++    if (!v && capture) {
++        core->unregister(self, capture);
++        capture = 0;
++    }
++}
+```
+
+The hotkey and the frozen cursor while dragging are TSPE's too:
+
+```diff title="plugin.cpp"
+-poll_hotkey();  // GetAsyncKeyState every frame
++static void on_toggle(const tspe_hotkey_event*, void*) { set_visible(!visible); }
++static tspe_ui_hotkey toggle = {sizeof(tspe_ui_hotkey), 'M', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_toggle, nullptr};
++// in tspe_plugin_load, with the key from your settings:
++toggle.vk = settings.toggle_vk;
++toggle.modifiers = settings.toggle_modifiers;
++ui->hotkey_set(self, &toggle);
+```
+
+```diff title="app.cpp"
+ ImGui::DragFloat("##offset", &offset, 1.0f);
+-if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) overlay::hold_cursor();
++if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) ui->hold_cursor(self);
+```
+
+If your settings let the player pick the hotkey, keep your widget's look and
+hand its work to [`hotkey_picker`](../03-api-reference/06-ui.mdx#hotkey_picker).
+It waits for the key, checks it against the other plugins, swaps the
+registration, and gives you the texts to draw, the reason for a refusal
+included. Your widget draws from its state:
+
+```diff title="app.cpp"
+-if (g_waiting) poll_new_key();  // and the checks, and the swap
+-const char* text = g_waiting ? "Press a key..." : key_name(g_cfg.toggle_vk, g_cfg.toggle_modifiers);
++tspe_ui_hotkey_state s = {sizeof(tspe_ui_hotkey_state)};
++if (ui->hotkey_picker(self, "toggle", &toggle, TSPE_UI_HOTKEY_KEEP, nullptr, &s) == TSPE_UI_HOTKEY_CHANGED) {
++    settings.toggle_vk = toggle.vk;
++    settings.toggle_modifiers = toggle.modifiers;
++    save_settings();
++}
++const char* text = s.waiting ? s.waiting_text : s.key_text;
+ bool clicked = widgets::key_button("toggle", text);  // your widget, as it was
+-if (clicked) g_waiting = true;
++if (clicked && !s.waiting) ui->hotkey_picker(self, "toggle", &toggle, TSPE_UI_HOTKEY_START, nullptr, &s);
++if (s.message[0]) widgets::note(s.message);
+```
+
+For a click outside your widget, call it with `TSPE_UI_HOTKEY_CANCEL`: the
+full example is under
+[`hotkey_picker`](../03-api-reference/06-ui.mdx#hotkey_picker).
+
+No look to keep? TSPE's default field,
+[`hotkey_field`](../03-api-reference/06-ui.mdx#hotkey_field), draws it for you
+in one line.
+
+> [!WARNING] A hotkey on a letter needs Ctrl or Alt
+> If your plugin used a bare letter, digit or Space as its hotkey, or one with
+> Shift only, TSPE refuses it: on TSPE a hotkey's key is hidden from the
+> game, also while the console is open, so it would be gone from typing. Move
+> it to Ctrl or Alt, or to an F-key. See
+> [`add_hotkey`](../03-api-reference/03-input.mdx#add_hotkey).
+
+### 9. Files and folders
+
+- **Everything you ship** (helper DLLs, fonts, configuration, assets) goes in
+  your plugin's folder, `tspe\<id>\`, next to `<id>.dll`. Find it with
+  [`core->install_dir()`](../03-api-reference/02-core.mdx#install_dir). Helper
+  DLLs your plugin imports are found there; one you load later with
+  `LoadLibrary` needs a full path built from `install_dir`.
+- **Window positions**: `io.IniFilename = nullptr` goes away with your
+  context. TSPE keeps the windows' places in its own `tspe_ui.ini`. If your
+  plugin saved its window's place itself, that keeps working.
+- **Your data** moves to `core->data_dir()`, `Documents\<game>\.tspe\<id>\`. Move
+  your players' old files there once, at load. See
+  [Saving settings and data](./04-saving-data.mdx).
+- **Your log** goes through `core->log`. See [Debugging](./07-debugging.mdx).
+
+## Check before you publish
+
+- [ ] The game's console looks the same with your window open as without it.
+- [ ] Your window looks the same at 1920x1080 as it did before, and at another
+      resolution.
+- [ ] `tspe reload <id>` while your window is open: it comes back, and the
+      game keeps running.
+- [ ] Your plugin's page says it needs TSPE, and links to it. See
+      [Files you ship](./08-conventions.mdx#files-you-ship).

@@ -1,0 +1,129 @@
+---
+title: Conventions
+description: The plugin ID, where a plugin's files and data go, logging, console commands, and what to ship.
+order: 8
+---
+
+## The plugin ID
+
+The ID names everything that belongs to your plugin: its DLL, its folders, its
+log and its console commands.
+
+- 1 to 63 characters: letters, digits, `_`, `-` and `.`. Compared ignoring
+  case.
+- The DLL's file name is the ID: `<id>.dll`.
+- **Reserved:** `tspe`, anything starting with `tspe_`, `clear`, and any name
+  the game's console already has (its commands and settings, such as `warp`).
+  A plugin with such an ID is refused, because its console commands would be
+  typed `<id> ...`, which the console already gives to the game.
+- Two plugins with the same ID: neither loads until one is removed.
+
+### Choosing an ID
+
+The player sees your ID more than any other name: it is the folder they install,
+the folder they open to find your log, and the first word of every command they
+type (`<id> <command>`). So:
+
+- **Keep it short, lowercase and easy to type.** `nightfog` is quicker to type
+  in the console than `Night_Fog-v2.Beta`. The console ignores case, but your
+  folder names show the ID as you wrote it.
+- **Leave "plugin" out of it.** Everything TSPE loads is a plugin, so the word
+  adds nothing: `nightfog`, not `NightFogPlugin`.
+- **Make it unlikely to collide** with another plugin's ID.
+- **Keep it for the life of the plugin.** Changing it moves the player's data to
+  a new folder.
+
+These are recommendations; TSPE enforces only the rules above.
+
+## Where things go
+
+| What | Where | Ask with |
+| :--- | :--- | :--- |
+| The plugin | `<game>\bin\win_x64\tspe\<id>\<id>.dll` | |
+| Files you ship with it | The same folder, `<game>\bin\win_x64\tspe\<id>\` | `core->install_dir()` (read only) |
+| Data the plugin writes | `Documents\<game>\.tspe\<id>\` | `core->data_dir()` |
+| The plugin's log | `Documents\<game>\.tspe\<id>\<id>.log` | `core->log()` |
+| Data per player profile | `Documents\<game>\.tspe\<id>\profiles\<profile folder>\` | `tspe_profile.data_dir` |
+
+- Your folder is yours alone: your DLL, helper DLLs, fonts, configuration and
+  assets all go there, named as you like. `tspe\tspe\` is TSPE's own.
+
+```folder title="bin\win_x64\tspe"
+tspe/
+  tspe/
+    tspe_ui.dll
+  myplugin/
+    myplugin.dll
+    helper.dll
+    fonts/
+      title.ttf
+    icons.png
+  otherplugin/
+    otherplugin.dll
+```
+
+- **Helper DLLs** your plugin imports are found in your folder while it loads,
+  so two plugins can ship different versions of the same helper. A DLL you load
+  later yourself (`LoadLibrary`, delay-load) is not: build its full path from
+  [`install_dir`](../03-api-reference/02-core.mdx#install_dir).
+
+- See [Saving settings and data](./04-saving-data.mdx) for what goes into
+  `data_dir` and how to write it.
+- Treat the install folder as read only. Settings and anything the plugin
+  writes go into `data_dir`, which is created on first use.
+- **Never write into the game's folders or the player's profiles.** The
+  profile interface gives you the game's profile folders so you can read
+  them; it never gives you permission to write there.
+
+## Threads
+
+Every callback runs on the game's main thread. If you start a thread, stop it
+and join it in `tspe_plugin_unload`: after that call the DLL is freed, and a
+thread still running would crash the game.
+
+Call TSPE only from the main thread: in `tspe_plugin_load`, `tspe_plugin_unload` or a
+callback. The one exception is `core->log`, which works from any thread. A
+function called from another thread refuses and says so in your log.
+
+## Logging
+
+- `core->log()` writes to your own log file. Use it freely: it is what you and
+  your players read when something goes wrong. It works from any thread.
+- `console->print()` writes to the game console, prefixed with `[<id>]`. Keep
+  it for what the player should see. `TSPE_LOG_DEBUG` never reaches the
+  console, only your log.
+
+## Console commands
+
+The player types `<id> <command> [arguments]`. Give each command a short
+`help` line with its arguments: TSPE shows it for `<id>` and
+`<id> <command> --help` and answers those itself.
+
+## The game exiting
+
+`tspe_plugin_unload` is also called when the game closes. `core->game_exiting()`
+returns `1` then: save what you need, and skip GPU cleanup.
+
+## Files you ship
+
+- **Ship only your own files.** Never include `winmm.dll`, `tspe.dll` or
+  `tspe_ui.dll`: an older copy would replace the player's TSPE and can stop
+  other plugins from loading. TSPE's terms do not allow redistributing it.
+- **Link to the official page** instead:
+  [tspe.duhnunes.dev](https://tspe.duhnunes.dev).
+- **Licences of what you ship are yours to check.** A font or image you ship
+  with your plugin must allow it.
+
+A requirement line for your plugin's page:
+
+```md
+Requires TSPE 1.0 or newer: https://tspe.duhnunes.dev
+```
+
+Write your plugin's `min_tspe_version`. See [Versions](./09-versions.mdx).
+
+## The SDK licence
+
+The SDK (headers, examples, build files) is under the MIT licence: use it in
+open or closed plugins. Your plugin is yours. TSPE itself is not part of the SDK and
+has its own terms.

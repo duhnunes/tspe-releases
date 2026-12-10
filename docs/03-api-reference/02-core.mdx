@@ -1,0 +1,245 @@
+---
+title: Core
+description: tspe.core — logging, drawing on the game image, the plugin's folders, the game.
+order: 2
+related:
+  - ../02-plugin-authors/04-saving-data.mdx
+  - ../02-plugin-authors/05-drawing.mdx
+---
+
+```c
+const tspe_core_v1* core =
+    (const tspe_core_v1*)host->get_interface(TSPE_CORE_INTERFACE, TSPE_CORE_INTERFACE_V1);
+```
+
+The examples on this page use `core` and `self` (`host->self`) as stored in
+`tspe_plugin_load`.
+
+## Logging
+
+### log
+
+```c
+void (*log)(tspe_plugin* plugin, int level, const char* message);
+```
+
+Writes a line to the plugin's log, `Documents\<game>\.tspe\<id>\<id>.log`.
+`level` is a `tspe_log_level`. The only function that works from any thread,
+not just the main one. To write in the game console, see
+[`print`](./04-console.mdx#print).
+
+```cpp
+core->log(self, TSPE_LOG_INFO, "settings loaded");
+core->log(self, TSPE_LOG_DEBUG, "details only for me");
+```
+
+`log` takes finished text. For values, format first:
+
+```cpp title="A printf-style helper"
+#include <cstdarg>
+#include <cstdio>
+
+static void logf(int level, const char* fmt, ...) {
+    char line[512];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(line, sizeof(line), fmt, args);
+    va_end(args);
+    core->log(self, level, line);
+}
+
+// logf(TSPE_LOG_INFO, "%d trips loaded", trips);
+```
+
+## Drawing on the game image
+
+### on_render
+
+```c
+tspe_handle (*on_render)(tspe_plugin* plugin, tspe_frame_fn fn, void* user);
+typedef void (*tspe_frame_fn)(const tspe_frame* frame, void* user);
+```
+
+Calls `fn` once per frame, right before the game's image is shown: draw on
+top of it. Main thread. For windows and simple overlays, use
+[UI](./06-ui.mdx) instead. The guide: [Drawing on the game image](../02-plugin-authors/05-drawing.mdx).
+
+```cpp
+static void on_render(const tspe_frame* f, void*) {
+    if (f->backend != TSPE_BACKEND_DX11) return;
+    auto ctx = (ID3D11DeviceContext*)f->dx11->context;
+    // draw with ctx, then restore the state you changed
+}
+
+// in tspe_plugin_load:
+core->on_render(self, on_render, nullptr);
+```
+
+### on_before_resize, on_after_resize
+
+```c
+tspe_handle (*on_before_resize)(tspe_plugin* plugin, tspe_resize_fn fn, void* user);
+tspe_handle (*on_after_resize)(tspe_plugin* plugin, tspe_resize_fn fn, void* user);
+typedef void (*tspe_resize_fn)(const tspe_frame* frame, void* user);
+```
+
+The back buffers are about to change (resize, new swap chain). Release every
+reference to them in "before", recreate what you need in "after" or on the
+next frame.
+
+```cpp
+static void before_resize(const tspe_frame*, void*) { release_rtv(); }
+static void after_resize(const tspe_frame* f, void*) {
+    logf(TSPE_LOG_INFO, "now %ux%u", f->width, f->height);
+}
+
+// in tspe_plugin_load:
+core->on_before_resize(self, before_resize, nullptr);
+core->on_after_resize(self, after_resize, nullptr);
+```
+
+### tspe_frame
+
+What every render callback receives. Everything in it is owned by the game or
+TSPE: never `Release` it, and do not keep it between frames.
+
+| Field | Meaning |
+| :--- | :--- |
+| `backend` | The renderer running: `TSPE_BACKEND_DX11`. Check it and return if your plugin does not draw with it. |
+| `index` | Frames presented by the game since TSPE started. |
+| `width`, `height` | Back buffer size in pixels. |
+| `format` | Back buffer format (`DXGI_FORMAT`). |
+| `frames_in_flight` | How many frames the GPU may still be working on (DirectX 11: 1). |
+| `dx11` | The DirectX 11 objects, set when `backend` is `TSPE_BACKEND_DX11`. |
+
+### tspe_frame_dx11
+
+| Field | Meaning |
+| :--- | :--- |
+| `device` | `ID3D11Device*` |
+| `context` | The immediate `ID3D11DeviceContext*`. Restore any pipeline state you change. |
+| `swapchain` | `IDXGISwapChain*` of the game window. |
+
+## Registrations
+
+### unregister
+
+```c
+int (*unregister)(tspe_plugin* plugin, tspe_handle handle);
+```
+
+Removes one registration early (a callback, a hotkey, a capture, a console
+command). Returns `1` if it existed. Everything still registered is removed
+when the plugin unloads, so call it only for things you stop before that.
+
+```cpp
+static tspe_handle render;  // 0 while not registered
+
+static void set_overlay(bool on) {
+    if (on && !render) {
+        render = core->on_render(self, on_render, nullptr);
+    } else if (!on && render) {
+        core->unregister(self, render);
+        render = 0;
+    }
+}
+```
+
+## Folders and the game
+
+### data_dir
+
+```c
+const char* (*data_dir)(tspe_plugin* plugin);
+```
+
+`Documents\<game>\.tspe\<id>\`, ending with a backslash: where the plugin writes.
+Created on the first call. UTF-8: see
+[Paths are UTF-8](../02-plugin-authors/04-saving-data.mdx#paths-are-utf-8).
+
+```cpp
+fs::path settings = utf8_path(core->data_dir(self)) / "settings.ini";
+```
+
+### install_dir
+
+```c
+const char* (*install_dir)(tspe_plugin* plugin);
+```
+
+The plugin's own folder, `<game>\bin\win_x64\tspe\<id>\`, ending with a backslash:
+where its DLL and the files it ships are. Read only: write in
+[`data_dir`](#data_dir).
+
+```cpp
+fs::path icons = utf8_path(core->install_dir(self)) / "icons.png";
+```
+
+The DLLs your plugin imports are found in this folder while it loads. A DLL you
+load later (`LoadLibrary`, delay-load) is not: give it a full path.
+
+```cpp
+fs::path helper = utf8_path(core->install_dir(self)) / "helper.dll";
+HMODULE h = LoadLibraryW(helper.c_str());
+```
+
+### game
+
+```c
+const char* (*game)(void);
+```
+
+`"ats"`, `"ets2"` or `"unknown"`. Valid for the whole game session.
+
+```cpp
+// One plugin for both games, with a data file for each.
+const char* places = strcmp(core->game(), "ets2") == 0 ? "places_ets2.txt" : "places_ats.txt";
+```
+
+For the player's units, read the game's settings instead: see
+[Language and units](../02-plugin-authors/06-language-and-units.mdx).
+
+### game_version
+
+```c
+const char* (*game_version)(void);
+```
+
+The game's version as its program file states it, such as `"1.62.2.2"`, or
+`""` if unknown. Valid for the whole game session.
+
+It is for logs and support. To know whether something works on this game
+version, use the `available()` function of its interface instead.
+
+```cpp
+logf(TSPE_LOG_INFO, "%s %s", core->game(), core->game_version());  // "ats 1.62.2.2"
+```
+
+### tspe_version
+
+```c
+uint32_t (*tspe_version)(void);
+```
+
+The running TSPE's version.
+
+```cpp
+uint32_t v = core->tspe_version();
+logf(TSPE_LOG_INFO, "running on TSPE %u.%u.%u", TSPE_VERSION_MAJOR(v), TSPE_VERSION_MINOR(v), TSPE_VERSION_PATCH(v));
+```
+
+### game_exiting
+
+```c
+int (*game_exiting)(void);
+```
+
+`1` while the game is exiting (inside `tspe_plugin_unload` at exit): save what
+you need, but skip GPU cleanup.
+
+```cpp
+TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void) {
+    save_settings();
+    if (!core->game_exiting()) release_rtv();
+}
+```

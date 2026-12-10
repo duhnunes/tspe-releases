@@ -1,0 +1,117 @@
+---
+title: Versions
+description: Which TSPE a plugin runs on, what to do when TSPE updates, and how to use newer functions safely.
+order: 9
+related:
+  - ../03-api-reference/01-entry-points.mdx
+---
+
+## Version numbers
+
+Versions are `major.minor.patch`, packed into one number:
+
+```c
+TSPE_MAKE_VERSION(1, 2, 0)    // 1.2.0
+TSPE_VERSION_MAJOR(v)         // 1
+TSPE_VERSION_MINOR(v)         // 2
+TSPE_VERSION_PATCH(v)         // 0
+TSPE_VERSION                  // the TSPE these headers describe
+```
+
+Your plugin declares two versions in `tspe_plugin_info`:
+
+- `version`: the plugin's own version, shown by `tspe list`.
+- `min_tspe_version`: the oldest TSPE your plugin runs on. Usually
+  `TSPE_VERSION`, the SDK you built with.
+
+TSPE refuses a plugin it cannot run, and the log and `tspe list` say which TSPE
+the plugin needs.
+
+A third version comes on its own: every plugin built with `tspe.h` carries the
+SDK version it was built with. There is nothing to write for it. `tspe list`
+shows it as `SDK 1.0.0`, `<plugin> --version` as "built with TSPE SDK 1.0.0",
+and `tspe.log` as "built with TSPE SDK 1.0.0, needs TSPE 1.0.0", so a
+player's report tells you which build they have.
+
+## The 1.x promise
+
+A plugin built for 1.0 loads on every 1.x:
+
+- **Published functions never change.** Their names, arguments and behaviour
+  stay as they are for the whole 1.x line.
+- **New functions are added at the end of their interface.** An interface's
+  `struct_size` tells how much of it the running TSPE has.
+- **New fields are added at the end of structures**, the same way.
+
+A new major version (2.0) can change the API, and plugins are rebuilt for it.
+
+> [!NOTE] Plugins built before 1.0
+> A plugin built with a 0.x SDK does not load on TSPE 1.0: rebuild it once with
+> the 1.0 SDK. From then on, the promise above holds.
+
+## When TSPE updates
+
+| TSPE update | Example | What you do |
+| :--- | :--- | :--- |
+| Patch | 1.0.0 → 1.0.1 | Nothing. Your plugin keeps loading. |
+| Minor | 1.2 → 1.3 | Nothing. Rebuild only to use what is new. |
+| Major | 1.x → 2.0 | Rebuild with the new SDK, and adapt to what changed. |
+
+### Building with a newer SDK
+
+`TSPE_VERSION` is the SDK's own version. A plugin built with the 1.3 SDK
+declares 1.3.0, and a player still on TSPE 1.2 sees it refused. To reach
+players on older versions, declare the oldest one your plugin runs on:
+
+```cpp
+TSPE_MAKE_VERSION(1, 0, 0),  // min_tspe_version: runs on any 1.x
+```
+
+If your plugin then uses something newer than that version, check for it first:
+see [Use a newer function safely](#use-a-newer-function-safely).
+
+### When the game updates
+
+You rebuild nothing: your plugin talks to TSPE, not to the game. A game update
+can leave a TSPE feature unavailable until TSPE is updated, which is why
+the console and profile interfaces have `available()`. Check it, and keep
+working without that feature. The fix comes as a TSPE update.
+
+## The check TSPE makes
+
+```mermaid title="Does TSPE load the plugin?"
+flowchart TD
+    A[min_tspe_version of the plugin] --> B{Same major version as TSPE?}
+    B -- no --> R[refused: needs TSPE x.y.z]
+    B -- yes --> C{Newer than TSPE?}
+    C -- yes --> R
+    C -- no --> L[loads]
+```
+
+## Use a newer function safely
+
+To use a function newer than your `min_tspe_version`, check that the running
+TSPE has it before calling it. Compare the interface's `struct_size` with the
+end of that field:
+
+```cpp
+#include <cstddef>
+
+// Say your plugin declares 1.0, and game_version came in a later 1.x.
+static bool has_game_version(const tspe_core_v1* core) {
+    return core->struct_size >= offsetof(tspe_core_v1, game_version) + sizeof(core->game_version);
+}
+```
+
+Structures work the same way:
+
+- **One you pass to TSPE to fill**, such as `tspe_profile` for `current()`:
+  set its `struct_size` to your `sizeof` and start from zeros. A field the
+  running TSPE does not know stays as you left it, so check it before using
+  it.
+- **One TSPE passes to you**, such as the profile in an `on_profile` callback:
+  check its `struct_size` before reading a field newer than your
+  `min_tspe_version`.
+
+Everything in the [API reference](../03-api-reference/01-entry-points.mdx) is
+in 1.0 unless it says which version added it.

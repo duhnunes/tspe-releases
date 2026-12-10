@@ -1,0 +1,19 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "installCommand": "pnpm install --frozen-lockfile",
+  "buildCommand": "pnpm build",
+  "outputDirectory": ".rdx/.next",
+  "redirects": [
+    {
+      "source": "/download",
+      "destination": "https://github.com/duhnunes/tspe-releases/releases/download/v1.0.0/TSPE-1.0.0.zip",
+      "permanent": false
+    },
+    {
+      "source": "/sdk",
+      "destination": "https://github.com/duhnunes/tspe-releases/releases/download/v1.0.0/TSPE-SDK-1.0.0.zip",
+      "permanent": false
+    }
+  ]
+}

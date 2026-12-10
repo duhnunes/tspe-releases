@@ -1,0 +1,74 @@
+/* TSPE violet. The light theme uses a darker shade so links stay readable on
+   white (#7c3aed: 5.7:1); the dark theme a lighter one (#a78bfa: 7.3:1 on the
+   dark background). */
+:root {
+  --rdx-highlighting: #7c3aed;
+}
+
+.dark {
+  --rdx-highlighting: #a78bfa;
+}
+
+/* --- Landing page (components/home.tsx) ----------------------------------- */
+
+.ts-home .ts-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.625rem 1.125rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  transition: background-color 150ms, border-color 150ms;
+}
+.ts-home .ts-button:hover {
+  background: var(--accent);
+}
+.ts-home .ts-button-primary {
+  border-color: var(--rdx-highlighting);
+  background: var(--rdx-highlighting);
+}
+.ts-home .ts-button-primary:hover {
+  background: color-mix(in srgb, var(--rdx-highlighting) 85%, #000);
+}
+/* The SDK: violet outline and text, as visible as the primary button. */
+.ts-home .ts-button-accent {
+  border-width: 2px;
+  border-color: var(--rdx-highlighting);
+  color: var(--rdx-highlighting);
+  padding: calc(0.625rem - 1px) calc(1.125rem - 1px);
+}
+.ts-home .ts-button-accent:hover {
+  background: color-mix(in srgb, var(--rdx-highlighting) 12%, transparent);
+}
+/* Before the first release: shown, not clickable. */
+.ts-home .ts-button-disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+.ts-home .ts-button-primary.ts-button-disabled:hover {
+  background: var(--rdx-highlighting);
+}
+.ts-home .ts-button-accent.ts-button-disabled:hover {
+  background: transparent;
+}
+
+/* Text on the violet: white on the light theme's #7c3aed (5.7:1), near-black
+   on the dark theme's #a78bfa (white would be 2.7:1). */
+.ts-home .ts-button-primary,
+.ts-home .ts-on-accent {
+  color: #fff;
+}
+.dark .ts-home .ts-button-primary,
+.dark .ts-home .ts-on-accent {
+  color: #0b0a12;
+}
+
+.ts-home .ts-step-text code {
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  padding: 0 0.3rem;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.75rem;
+}

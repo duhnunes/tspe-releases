@@ -1,0 +1,216 @@
+---
+title: Saving settings and data
+description: Keep a plugin's settings in its own folder, save them safely, and keep data per player profile.
+order: 4
+prerequisites:
+  - ./02-first-plugin.mdx
+related:
+  - ../03-api-reference/02-core.mdx
+  - ../03-api-reference/05-profile.mdx
+---
+
+Every plugin gets a folder of its own in the player's Documents, and one more per
+game profile. TSPE creates them; the plugin reads and writes plain files there.
+
+```folder title="Documents\American Truck Simulator\.tspe"
+.tspe/
+  tspe/
+    tspe.log
+  myplugin/
+    myplugin.log
+    settings.ini
+    profiles/
+      <profile folder>/
+        stats.ini
+```
+
+| Folder | Ask with | Use it for |
+| :--- | :--- | :--- |
+| `.tspe\<id>\` | `core->data_dir(self)` | Settings and data that are the same for every profile. |
+| `.tspe\<id>\profiles\<profile folder>\` | `tspe_profile.data_dir` | Data that belongs to one player profile. |
+
+> [!DANGER] Never write into the game's folders
+> The profile interface also gives you the game's own profile folders
+> (`game_dir`, `game_local_dir`) so you can read them. Never write there: they
+> hold the player's saves and settings.
+
+## Paths are UTF-8
+
+TSPE gives every path as UTF-8. On Windows, a `char` path passed to `fopen` or
+`std::ifstream` is read in the system's code page instead, so a player whose
+Documents path has an accent (`C:\Users\João\Documents`) would get "file not
+found". Turn TSPE's paths into a `std::filesystem::path` through `char8_t`:
+
+```cpp title="paths.h"
+#include <filesystem>
+
+namespace fs = std::filesystem;
+
+// TSPE's strings are UTF-8; this keeps every character on Windows.
+inline fs::path utf8_path(const char* utf8) {
+    return fs::path(reinterpret_cast<const char8_t*>(utf8));
+}
+```
+
+`std::ifstream` and `std::ofstream` accept an `fs::path` and open it with the
+full Unicode name.
+
+## Settings for the whole plugin
+
+::::steps
+
+### Describe the settings
+
+Keep them in one structure with their defaults:
+
+```cpp
+struct Settings {
+    bool enabled = true;
+    float opacity = 0.8f;
+};
+static Settings settings;
+
+static fs::path settings_file() {
+    return utf8_path(core->data_dir(self)) / "settings.ini";  // the folder is created on first call
+}
+```
+
+### Load them at start
+
+Read `key=value` lines and keep the default for anything missing or wrong.
+A missing file is normal: it is the first start.
+
+```cpp lineNumbers
+#include <cstdlib>
+#include <fstream>
+#include <string>
+
+static void load_settings() {
+    settings = Settings{};
+    std::ifstream in(settings_file());
+    std::string line;
+    while (std::getline(in, line)) {
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = line.substr(0, eq), value = line.substr(eq + 1);
+        if (key == "enabled") settings.enabled = value == "1";
+        else if (key == "opacity") settings.opacity = std::strtof(value.c_str(), nullptr);
+    }
+}
+```
+
+`std::strtof` returns `0` on bad text instead of throwing. An exception that
+leaves your callback is a crash, and TSPE turns the plugin off.
+
+### Save them safely
+
+Write a new file next to the old one, then replace the old one in one step.
+If the game closes in the middle of the write, the old settings are still
+there.
+
+```cpp lineNumbers
+static void save_settings() {
+    fs::path file = settings_file();
+    fs::path tmp = file;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::trunc);
+        out << "enabled=" << (settings.enabled ? 1 : 0) << '\n';
+        out << "opacity=" << settings.opacity << '\n';
+        if (!out) {
+            core->log(self, TSPE_LOG_ERROR, "could not write settings.ini");
+            return;
+        }
+    }
+    std::error_code ec;
+    fs::rename(tmp, file, ec);  // replaces settings.ini
+    if (ec) core->log(self, TSPE_LOG_ERROR, "could not replace settings.ini");
+}
+```
+
+### Save when they change, and at unload
+
+Save when the player changes something (closing your window is a good
+moment), and once more in `tspe_plugin_unload`. It is also called when the game
+exits:
+
+```cpp
+TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void) {
+    save_settings();
+    if (!core->game_exiting()) {
+        // release GPU objects here; at exit, skip it
+    }
+}
+```
+
+::::
+
+## Data per profile
+
+Data that belongs to one player profile, such as statistics of a career, goes
+into that profile's folder. The game sets a profile on the title screen (the
+last one used) and again when the player picks another one.
+
+```mermaid title="When the profile changes"
+sequenceDiagram
+    participant Game
+    participant TSPE
+    participant Plugin
+    Game->>TSPE: the player picks a profile
+    TSPE->>Plugin: on_profile(profile)
+    Plugin->>Plugin: save the previous profile's data
+    Plugin->>Plugin: load data from profile->data_dir
+```
+
+```cpp lineNumbers
+static const tspe_profile_v1* profiles;
+static fs::path profile_dir;  // empty until the game sets a profile
+static int trips;             // what this plugin keeps per profile
+
+static void save_profile_data() {
+    std::ofstream out(profile_dir / "stats.ini", std::ios::trunc);
+    out << "trips=" << trips << '\n';
+}
+
+static void load_profile_data() {
+    trips = 0;
+    std::ifstream in(profile_dir / "stats.ini");
+    std::string line;
+    if (std::getline(in, line) && line.rfind("trips=", 0) == 0) trips = std::atoi(line.c_str() + 6);
+}
+
+static void use_profile(const tspe_profile* profile) {
+    if (!profile_dir.empty()) save_profile_data();  // the profile we leave
+    profile_dir = utf8_path(profile->data_dir);    // created by TSPE
+    load_profile_data();
+}
+
+static void on_profile(const tspe_profile* profile, void*) { use_profile(profile); }
+```
+
+In `tspe_plugin_load`, register the callback and also ask for the profile set
+now: a plugin loaded after the game set a profile (a reload, for example) is not
+called for it.
+
+```cpp
+profiles = (const tspe_profile_v1*)host->get_interface(TSPE_PROFILE_INTERFACE, TSPE_PROFILE_INTERFACE_V1);
+if (profiles) {
+    profiles->on_profile(self, on_profile, nullptr);
+    tspe_profile now = {sizeof(tspe_profile)};
+    if (profiles->current(self, &now)) use_profile(&now);
+}
+```
+
+And save in `tspe_plugin_unload`:
+
+```cpp
+if (!profile_dir.empty()) save_profile_data();
+```
+
+> [!NOTE]
+> `on_profile` is also called when the game sets the same profile again. The
+> code above saves and loads the same folder then, which is harmless.
+
+> [!TIP] Same profile, two computers
+> With Steam Cloud, the game syncs the profile, but not TSPE's folder: a
+> profile's plugin data stays on the computer where it was written.

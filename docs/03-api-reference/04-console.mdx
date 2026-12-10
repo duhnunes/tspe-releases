@@ -1,0 +1,176 @@
+---
+title: Console
+description: tspe.console — commands in the game console, printing, running commands, reading game settings.
+order: 4
+related:
+  - ../02-plugin-authors/06-language-and-units.mdx
+---
+
+```c
+const tspe_console_v1* console =
+    (const tspe_console_v1*)host->get_interface(TSPE_CONSOLE_INTERFACE, TSPE_CONSOLE_INTERFACE_V1);
+```
+
+Every function here runs on the main thread only.
+
+### available
+
+```c
+int (*available)(void);
+```
+
+`1` if the console functions work on this game version. A game update can
+make them unavailable until TSPE is updated; a plugin should still start without
+them.
+
+```cpp
+if (console && !console->available())
+    core->log(self, TSPE_LOG_WARNING, "console commands are not available on this game version");
+```
+
+## Commands
+
+### add_command
+
+```c
+tspe_handle (*add_command)(tspe_plugin* plugin, const char* name, const char* help, tspe_command_fn fn, void* user);
+typedef void (*tspe_command_fn)(const tspe_command_event* event, void* user);
+```
+
+Adds the console command `<plugin id> <name>`. Both strings are copied. Returns
+`0` if the name is invalid or the plugin already has it.
+
+| Argument | Meaning |
+| :--- | :--- |
+| `name` | 1-32 letters, digits, `_`, `-`, `.`; compared ignoring case. |
+| `help` | One short line, usually the arguments and what the command does. May be `NULL`. |
+
+The player types `<plugin id> <name> [arguments]`, for example `myplugin speed 80`.
+Since the ID starts every command, keep it short and easy to type: see
+[Choosing an ID](../02-plugin-authors/08-conventions.mdx#choosing-an-id).
+`fn` runs on the main thread, inside the console's command handling, and
+receives a `tspe_command_event`:
+
+| Field | Meaning |
+| :--- | :--- |
+| `name` | The command, as registered. |
+| `args` | The rest of the line, spaces around it trimmed; `""` if none. |
+
+TSPE answers help itself: `<plugin id>` alone (or `<plugin id> --help`) lists the
+plugin's commands with their help, and `<plugin id> <name> --help` prints that
+command's help without calling it.
+
+```cpp title="myplugin speed <km/h>"
+#include <cstdlib>
+
+static int limit = 80;
+
+static void cmd_speed(const tspe_command_event* e, void*) {
+    char line[64];
+    if (*e->args) limit = std::atoi(e->args);
+    snprintf(line, sizeof(line), "speed limit: %d km/h", limit);
+    console->print(self, TSPE_LOG_INFO, line);
+}
+
+// in tspe_plugin_load:
+if (!console->add_command(self, "speed", "[km/h]  show or set the speed limit", cmd_speed, nullptr))
+    core->log(self, TSPE_LOG_ERROR, "could not add the speed command");
+```
+
+Typing `myplugin speed 90` prints:
+
+```text title="Game console"
+[myplugin] speed limit: 90 km/h
+```
+
+The game always comes first: if the game has a command or setting named like
+the plugin's ID, the game's runs. TSPE refuses such a plugin at load.
+
+### print
+
+```c
+void (*print)(tspe_plugin* plugin, int level, const char* text);
+```
+
+Prints one line in the game console and in `game.log.txt`, prefixed with
+`[<plugin id>]`, at the game's own levels. It works from `tspe_plugin_load` too, even
+when the plugin then refuses to load: lines printed before the game's console
+exists wait, and appear there in order when the game starts.
+
+| `level` | Shown |
+| :--- | :--- |
+| `TSPE_LOG_INFO` | In the normal colour. |
+| `TSPE_LOG_WARNING`, `TSPE_LOG_ERROR` | Also under the console's "Errors & Warnings" filter; `game.log.txt` marks them `<WARNING>` and `<ERROR>`. |
+| `TSPE_LOG_DEBUG` | Only in the plugin's own log, never in the console. |
+
+```cpp
+console->print(self, TSPE_LOG_INFO, "profile loaded");
+console->print(self, TSPE_LOG_WARNING, "settings.ini had a bad value; using the default");
+```
+
+Keep the console for what the player should see; write details to your log
+with [`core->log`](./02-core.mdx#log).
+
+### execute
+
+```c
+int (*execute)(tspe_plugin* plugin, const char* line);
+```
+
+Runs a console line exactly as if the player typed it: the game's commands,
+`tspe ...`, and other plugins' commands. The line is at most 1000 characters.
+
+| Returns | Meaning |
+| :--- | :--- |
+| `TSPE_CONSOLE_ACCEPTED` (1) | The command exists and ran. |
+| `TSPE_CONSOLE_UNKNOWN` (2) | No such command. |
+| `TSPE_CONSOLE_FAILED` (0) | It did not run: not available on this game version, an empty or too long line, the game rejected it, or it crashed. |
+
+Compare with the names, not the numbers.
+
+```cpp
+// warp is one of the game's console commands.
+int r = console->execute(self, "warp 1");
+if (r != TSPE_CONSOLE_ACCEPTED) core->log(self, TSPE_LOG_WARNING, "warp did not run");
+```
+
+## Game settings
+
+### get_variable
+
+```c
+int (*get_variable)(tspe_plugin* plugin, const char* name, char* out, uint32_t out_size);
+```
+
+Reads one of the game's settings (its console variables) as the console shows
+it, without running anything. Writes the value as text into `out` and returns
+the size it needs, the terminating zero included:
+
+| Returns | Meaning |
+| :--- | :--- |
+| `0` | No such setting, or settings cannot be read on this game version. |
+| `1` to `out_size` | The whole value is in `out`. |
+| More than `out_size` | The value was cut to fit. Call again with a buffer of that size. |
+
+Values are at most 256 characters, so a 257-byte buffer always holds the whole
+value.
+
+Values change while the game runs (the player's settings, and the profile's
+own when a profile is set), so read them when you need them instead of once.
+
+| Setting | What it is |
+| :--- | :--- |
+| `g_lang` | The game's language: `en_us`, `pt_br`, `de_de`, ... |
+| `g_mph`, `g_pounds`, `g_psi`, `g_gallon`, `g_mpg`, `g_fahrenheit`, `g_currency`, `g_clock_24` | The other regional settings. |
+
+Typing a setting's name in the game console shows its value.
+
+```cpp
+char lang[32];
+int n = console->get_variable(self, "g_lang", lang, sizeof(lang));
+if (n > 0 && n <= (int)sizeof(lang)) {
+    // lang is "en_us", "pt_br", ...
+}
+```
+
+The guide: [Language and units](../02-plugin-authors/06-language-and-units.mdx).

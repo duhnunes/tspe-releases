@@ -1,0 +1,172 @@
+---
+title: Drawing on the game image
+description: Draw shapes and text over the game with ImGui, or with DirectX 11 directly, and survive a resize.
+order: 5
+related:
+  - ./03-plugin-with-ui.mdx
+  - ../03-api-reference/02-core.mdx
+  - ../03-api-reference/06-ui.mdx
+---
+
+There are two ways to draw over the game. Start with the first: it covers
+shapes, lines, images and text, and TSPE and the game take care of the GPU.
+
+| | ImGui draw lists | DirectX 11 |
+| :--- | :--- | :--- |
+| Build with | `tspe_ui_plugin()` | `tspe_plugin()`, link `d3d11` |
+| Register | `ui->on_draw` | `core->on_render` |
+| You manage | Nothing on the GPU | Your GPU objects, the pipeline state, resizes |
+| Good for | HUD-like overlays, markers, text | Effects ImGui cannot draw |
+
+## With ImGui draw lists
+
+An ImGui draw list draws without a window. The background list sits under every
+ImGui window, including the game's console, and over the game's image.
+
+```cpp title="overlay.cpp" lineNumbers
+#include "tspe/tspe_ui.h"
+
+static const tspe_ui_v1* ui;
+static tspe_plugin* self;
+
+static void draw(const tspe_frame*, void*) {
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    ImVec2 screen = ImGui::GetIO().DisplaySize;      // ImGui's own coordinates
+    ImVec2 a(screen.x - 240.0f, 40.0f), b(screen.x - 20.0f, 84.0f);
+    dl->AddRectFilled(a, b, IM_COL32(0, 0, 0, 160), 6.0f);
+    dl->AddText(ImVec2(a.x + 12.0f, a.y + 14.0f), IM_COL32(255, 255, 255, 255), "Hello over the game");
+}
+
+// in tspe_plugin_load, after asking for tspe.ui:
+// ui->on_draw(self, draw, nullptr);
+```
+
+Use `ImGui::GetIO().DisplaySize` for positions, not the frame's `width` and
+`height`: ImGui has its own coordinates, which the game scales to the screen.
+
+`ImGui::GetForegroundDrawList()` draws over every ImGui window instead. Keep it
+for things that must never be hidden, such as a drag guide.
+
+## With DirectX 11
+
+`core->on_render` calls you once per frame, right before the game's image is
+shown, with the game's device, immediate context and swap chain. You own every
+GPU object you create, and you share the context with the game.
+
+```mermaid title="A DirectX 11 plugin's GPU objects"
+stateDiagram-v2
+    [*] --> None: tspe_plugin_load
+    None --> Ready: first on_render creates them
+    Ready --> None: on_before_resize releases them
+    Ready --> [*]: tspe_plugin_unload releases them
+```
+
+::::steps
+
+### Create your objects on the first frame
+
+The device is in the frame. Create what you need the first time you draw, and
+again after a resize.
+
+```cpp title="draw.cpp" lineNumbers
+#include <d3d11_1.h>
+#include "tspe/tspe.h"
+
+static const tspe_core_v1* core;
+static tspe_plugin* self;
+static ID3D11RenderTargetView* rtv;  // points at the game's back buffer
+
+static bool create_rtv(const tspe_frame* f) {
+    auto swapchain = (IDXGISwapChain*)f->dx11->swapchain;
+    auto device = (ID3D11Device*)f->dx11->device;
+    ID3D11Texture2D* back = nullptr;
+    if (FAILED(swapchain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&back))) return false;
+    HRESULT hr = device->CreateRenderTargetView(back, nullptr, &rtv);
+    back->Release();
+    return SUCCEEDED(hr);
+}
+
+static void release_rtv() {
+    if (rtv) {
+        rtv->Release();
+        rtv = nullptr;
+    }
+}
+```
+
+### Draw, and leave the pipeline as you found it
+
+Check the backend first. Then draw. Anything you change in the context
+(render targets, viewports, shaders, buffers, blend and rasterizer states) is
+the game's state too: put it back.
+
+```cpp title="draw.cpp" lineNumbers startLine=25
+static void on_render(const tspe_frame* f, void*) {
+    if (f->backend != TSPE_BACKEND_DX11) return;
+    if (!rtv && !create_rtv(f)) return;
+    auto ctx = (ID3D11DeviceContext*)f->dx11->context;
+
+    // Keep what the game had bound.
+    ID3D11RenderTargetView* old_rtv = nullptr;
+    ID3D11DepthStencilView* old_dsv = nullptr;
+    ctx->OMGetRenderTargets(1, &old_rtv, &old_dsv);
+
+    ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    // ... your draw calls ...
+
+    // Put it back, and release the references the Get call gave you.
+    ctx->OMSetRenderTargets(1, &old_rtv, old_dsv);
+    if (old_rtv) old_rtv->Release();
+    if (old_dsv) old_dsv->Release();
+}
+```
+
+If all you need is a filled rectangle, `ID3D11DeviceContext1::ClearView`
+changes no pipeline state at all. The SDK's `examples/hello_plugin` draws its
+square that way.
+
+### Release before a resize
+
+When the window changes size, the back buffers are replaced. A view that still
+points at the old ones stops the resize. Release in "before"; the next frame
+creates them again.
+
+```cpp title="draw.cpp" lineNumbers startLine=44
+static void before_resize(const tspe_frame*, void*) { release_rtv(); }
+
+TSPE_PLUGIN_EXPORT int tspe_plugin_load(const tspe_host* host) {
+    self = host->self;
+    core = (const tspe_core_v1*)host->get_interface(TSPE_CORE_INTERFACE, TSPE_CORE_INTERFACE_V1);
+    if (!core) return 1;
+    core->on_render(self, on_render, nullptr);
+    core->on_before_resize(self, before_resize, nullptr);
+    return 0;
+}
+```
+
+### Release at unload, except at exit
+
+TSPE removes your callbacks, but your GPU objects are yours. When the game is
+exiting, skip it: the device is going away.
+
+```cpp title="draw.cpp" lineNumbers startLine=55
+TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void) {
+    if (!core->game_exiting()) release_rtv();
+}
+```
+
+::::
+
+> [!WARNING] Everything in the frame belongs to the game
+> Never call `Release` on the device, context or swap chain from the frame,
+> and do not keep them between frames: take them from the frame each time.
+
+The four parts above make one `draw.cpp`. Add `tspe_plugin_info` and
+`tspe_plugin_query` as in [your first plugin](./02-first-plugin.mdx), build it with
+`tspe_plugin()`, and link Direct3D:
+
+```diff title="CMakeLists.txt"
+ add_library(myplugin SHARED draw.cpp)
+ tspe_plugin(myplugin myplugin)
++target_link_libraries(myplugin PRIVATE d3d11)
+```

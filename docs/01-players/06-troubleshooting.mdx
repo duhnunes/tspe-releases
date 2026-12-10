@@ -1,0 +1,60 @@
+---
+title: Troubleshooting
+description: TSPE does not start, a plugin is refused or turned off.
+order: 6
+---
+
+## TSPE does not seem to start
+
+When TSPE runs, the game's main menu shows `TSPE <version> | N plugins loaded`
+in the bottom-left corner. Without that line:
+
+- Check that `winmm.dll` and `tspe.dll` are in `bin\win_x64`, next to the
+  game's `.exe`, and `tspe_ui.dll` in `bin\win_x64\tspe\tspe\`.
+- Check that the game uses DirectX 11. See [Limitations](./05-limitations.mdx).
+- Open the [log](./03-console-and-log.mdx#the-log). If there is no
+  `tspe.log` at all, TSPE did not start: another plugin may have replaced its
+  `winmm.dll`. See [Another winmm.dll](./02-installation.mdx#another-winmmdll).
+
+## A plugin is refused
+
+`tspe list` shows the plugin as `refused` with a short reason; the log has the
+full one. The usual reasons:
+
+| Reason | What to do |
+| :--- | :--- |
+| `needs TSPE <version>` | The plugin was made for another TSPE version. Update TSPE from the [official page](https://tspe.duhnunes.dev), or get the plugin's version that matches your TSPE. |
+| `must be tspe\<id>\<id>.dll` | The plugin's file or its folder was renamed. Give them back the names in the reason. |
+| `invalid ID`, `reserved ID`, or the ID is a console command or setting | The plugin itself has a problem: tell its author. |
+
+A refused plugin is tried again when its file changes, so after you replace it
+you do not need to restart the game.
+
+## A plugin is not in `tspe list`
+
+Each plugin needs a folder of its own: `bin\win_x64\tspe\<plugin>\<plugin>.dll`. A plugin's
+file loose in `bin\win_x64\tspe\` is not loaded, and `tspe.log` says where to
+move it.
+
+## A plugin's hotkey does nothing
+
+If two plugins ask for the same key combination, the second one does not get it.
+TSPE then shows a short message in red at the top of the screen, such as
+`Ctrl+Shift+M is already used by 'otherplugin'`. Change the hotkey in one of the
+plugins' settings, if it has one, or tell its author.
+
+## A plugin is turned off (faulted)
+
+The plugin crashed and TSPE turned it off; the game kept running. The log says
+where it crashed. Send `tspe.log` and the plugin's log to its author. After the
+author fixes it, replace the file, or type `tspe load <plugin>` to try it again.
+
+## Before asking for help
+
+Send the plugin's author:
+
+- `tspe.log` and the plugin's own log (see [The log](./03-console-and-log.mdx#the-log));
+- what `tspe --version` prints: TSPE's version, the game and its version;
+- what `<plugin> --version` prints for that plugin: its version and the TSPE SDK it
+  was built with, which tells the author which build you have;
+- what `tspe list` shows.

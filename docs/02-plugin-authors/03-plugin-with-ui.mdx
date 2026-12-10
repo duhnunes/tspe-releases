@@ -1,0 +1,243 @@
+---
+title: A plugin with a window
+description: Dear ImGui windows in the game's own interface, a hotkey the player can change, the mouse and keyboard, fonts.
+order: 3
+prerequisites:
+  - ./02-first-plugin.mdx
+related:
+  - ./05-drawing.mdx
+  - ./10-moving-an-existing-plugin.mdx
+  - ../03-api-reference/03-input.mdx
+  - ../03-api-reference/06-ui.mdx
+---
+
+TSPE plugins draw their windows with [Dear ImGui](https://github.com/ocornut/imgui),
+in the game's own ImGui, next to its console. They get the game's cursor, the
+game's look and the game's scaling. TSPE has no look of its own: styling is up
+to each plugin.
+
+The SDK's `examples/hello_ui` is the complete version of this page.
+
+## Build setup
+
+A UI plugin builds with `tspe_ui_plugin()` from the SDK's `CMakeLists.txt` instead
+of `tspe_plugin()`. Starting from [your first plugin](./02-first-plugin.mdx)'s build
+file:
+
+```diff title="CMakeLists.txt"
+ function(tspe_plugin target id)
+   target_include_directories(${target} PRIVATE ${TSPE_SDK}/include)
+   set_target_properties(${target} PROPERTIES OUTPUT_NAME ${id})
+ endfunction()
++
++function(tspe_ui_plugin target id)
++  tspe_plugin(${target} ${id})
++  target_include_directories(${target} PRIVATE ${TSPE_SDK}/imgui)
++  target_compile_definitions(${target} PRIVATE "IMGUI_USER_CONFIG=\"tspe/tspe_game_imconfig.h\"")
++  target_link_libraries(${target} PRIVATE ${TSPE_SDK}/lib/tspe_ui.lib)
++endfunction()
+
+ add_library(myplugin SHARED myplugin.cpp)
+-tspe_plugin(myplugin myplugin)
++tspe_ui_plugin(myplugin myplugin)
+```
+
+`tspe_ui_plugin()` adds three things to `tspe_plugin()`:
+
+- **The ImGui headers** of the version the game uses, 1.91.9b.
+- **The game's ImGui configuration.** It changes the memory layout of ImGui's
+  types, so every plugin must build with it. `tspe_ui.h` refuses to compile
+  without it.
+- **`tspe_ui.lib`.** ImGui's code lives inside `tspe_ui.dll`. Do not compile
+  your own copy of `imgui.cpp`.
+
+Include `tspe/tspe_ui.h`. It includes `tspe.h` and `imgui.h` with the right
+settings.
+
+## A window
+
+::::steps
+
+### Ask for the interfaces
+
+```cpp
+#include "tspe/tspe_ui.h"
+
+static const tspe_core_v1* core;
+static const tspe_input_v1* input;
+static const tspe_ui_v1* ui;
+static tspe_plugin* self;
+
+TSPE_PLUGIN_EXPORT int tspe_plugin_load(const tspe_host* host) {
+    self = host->self;
+    core = (const tspe_core_v1*)host->get_interface(TSPE_CORE_INTERFACE, TSPE_CORE_INTERFACE_V1);
+    input = (const tspe_input_v1*)host->get_interface(TSPE_INPUT_INTERFACE, TSPE_INPUT_INTERFACE_V1);
+    ui = (const tspe_ui_v1*)host->get_interface(TSPE_UI_INTERFACE, TSPE_UI_INTERFACE_V1);
+    if (!core || !input || !ui) return 1;
+    if (ui->imgui_version_num != TSPE_UI_IMGUI_VERSION_NUM) return 2;  // built against another ImGui
+    // ...
+    return 0;
+}
+```
+
+### Draw in on_draw
+
+TSPE calls your draw callback every frame, between `ImGui::NewFrame` and
+`ImGui::Render`, on the main thread. Call `ImGui::Begin` and `ImGui::End`
+inside it, as in any ImGui program.
+
+```cpp
+static bool open;
+
+static void draw(const tspe_frame* frame, void*) {
+    if (!open) return;
+    bool keep = true;
+    if (ImGui::Begin("My plugin", &keep)) {
+        ImGui::TextUnformatted("Hello from my plugin");
+    }
+    ImGui::End();
+    if (!keep) set_open(false);
+}
+
+// in tspe_plugin_load:
+ui->on_draw(self, draw, nullptr);
+```
+
+### Open it with a hotkey
+
+A hotkey fires once per press, only when exactly those modifiers are held. The
+key is hidden from the game.
+
+Keep the key in a `tspe_ui_hotkey`, so the player can change it later (see
+[Let the player pick the key](#let-the-player-pick-the-key)), and register it
+with `hotkey_set`:
+
+```cpp
+static void on_hotkey(const tspe_hotkey_event*, void*) { set_open(!open); }
+static tspe_ui_hotkey hotkey = {sizeof(tspe_ui_hotkey), 'M', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_hotkey, nullptr};
+
+// in tspe_plugin_load:
+if (!ui->hotkey_set(self, &hotkey))
+    core->log(self, TSPE_LOG_WARNING, "Ctrl+Shift+M is not available");
+```
+
+`hotkey_set` returns `0` when another plugin already has that combination, and
+for a key that types text (a letter, a digit, Space, the arrows...) without
+Ctrl or Alt. Shift alone is not enough: Shift+M types a capital M. F-keys may
+stand alone. TSPE tells the player why, on screen. The full list is in
+[`add_hotkey`](../03-api-reference/03-input.mdx#add_hotkey).
+
+### Take the mouse and keyboard while it is open
+
+While a capture is active, the game sees none of that input, and the game
+feeds its ImGui the mouse and keys, as it does while its console is open.
+
+```cpp
+static tspe_handle capture;
+
+static void set_open(bool value) {
+    if (value == open) return;
+    open = value;
+    if (open) {
+        capture = input->capture(self, TSPE_CAPTURE_MOUSE | TSPE_CAPTURE_KEYBOARD);
+    } else if (capture) {
+        core->unregister(self, capture);
+        capture = 0;
+    }
+}
+```
+
+Captures stack: the newest one owns the input. `owns_capture` tells whether it
+is yours.
+
+::::
+
+When the plugin unloads, TSPE removes its draw callback, hotkey and capture.
+
+## Let the player pick the key
+
+Two plugins may want the same key. Let the player change yours: draw
+`hotkey_field` in your window, and save the key when it changes.
+
+```cpp
+// in draw, inside your window:
+tspe_ui_hotkey_options opt = {sizeof(tspe_ui_hotkey_options)};
+opt.flags = TSPE_UI_HOTKEY_KEEP_MESSAGE_LINE;  // room for the message, so nothing moves
+if (ui->hotkey_field(self, "Open this window", &hotkey, &opt) == TSPE_UI_HOTKEY_CHANGED) {
+    settings.hotkey_vk = hotkey.vk;
+    settings.hotkey_modifiers = hotkey.modifiers;
+    save_settings();
+}
+
+// in tspe_plugin_load, before hotkey_set (your defaults: 'M', Ctrl+Shift):
+load_settings();
+hotkey.vk = settings.hotkey_vk;
+hotkey.modifiers = settings.hotkey_modifiers;
+```
+
+The field shows the key. Clicked, it waits for a new one, and while it waits no
+hotkey fires and the game gets no keys. A key that another plugin has, or one that
+types text without Ctrl or Alt, is refused: the field turns red and says why,
+and the old key keeps working. Esc cancels. The message can use a smaller
+font: `message_font` in the options.
+
+`settings`, `load_settings` and `save_settings` are yours: see
+[Saving data](./04-saving-data.mdx). The field takes your style and its texts
+can be in your plugin's language: see
+[`hotkey_field`](../03-api-reference/06-ui.mdx#hotkey_field).
+
+The field is TSPE's default look. For a look of your own (an icon, the message
+somewhere else, an animation while it waits), draw your widget on
+[`hotkey_picker`](../03-api-reference/06-ui.mdx#hotkey_picker): it does the same
+work and leaves all the drawing to you.
+
+## Fonts
+
+Ask for fonts in `tspe_plugin_load`, then push them while you draw:
+
+```cpp
+static int body = -1;
+
+// in tspe_plugin_load:
+tspe_ui_font_desc desc = {sizeof(tspe_ui_font_desc), "segoeui.ttf", 18, TSPE_UI_GLYPHS_LATIN};
+body = ui->add_font(self, &desc);
+
+// in draw:
+ImFont* f = body >= 0 ? ui->font(body) : nullptr;
+if (f) ImGui::PushFont(f);
+// ...
+if (f) ImGui::PopFont();
+```
+
+- `file` is a full path, a path relative to your plugin's own folder
+  (`fonts/x.ttf` for `tspe\<id>\fonts\x.ttf`), or a file name in Windows'
+  Fonts folder.
+- The game builds its fonts once, when its ImGui starts. A font asked for
+  later (your plugin reloaded with a new font) comes at the next game start;
+  until then `font()` returns null and you draw with the game's font.
+- Do not add fonts to `io.Fonts` yourself: the game's font texture is already
+  made.
+
+Shipping a font file with your plugin? Check its licence allows it. See
+[Conventions](./08-conventions.mdx#files-you-ship).
+
+## Drags that pass the screen edge
+
+Call `hold_cursor` every frame while a drag field is being dragged. The cursor
+stays where the drag started, hidden, and the drag follows the mouse's
+movement, so it never stops at the screen edge.
+
+```cpp
+ImGui::DragFloat("distance", &distance, 1.0f);
+if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    ui->hold_cursor(self);
+```
+
+## Rules for reload
+
+- Do not hand ImGui pointers into your DLL that outlive your callback (for
+  example an `ImGuiSettingsHandler`). After a reload they would point at
+  freed code.
+- Fonts from `add_font` are safe: TSPE keeps them.
+- Window positions are saved by ImGui with the window's title, so keep the
+  same titles across versions.

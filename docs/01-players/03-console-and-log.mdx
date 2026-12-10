@@ -1,0 +1,103 @@
+---
+title: The console and the log
+description: Check which plugins loaded, reload a plugin while the game runs, and find TSPE's log.
+order: 3
+---
+
+## Is TSPE running?
+
+TSPE shows one line in the bottom-left corner, on the game's main menu and
+whenever the game console is open (never while you drive or in the editor):
+
+```text
+TSPE 1.0.0 | 2 plugins loaded
+```
+
+When some plugins did not load, it adds `| 1 not loaded (tspe list)` in red.
+
+The console also gets a line when the game starts. It is in `game.log.txt`
+too, since the console keeps only its last few hundred lines:
+
+```text
+TSPE 1.0.0 ready: 2 plugin(s) loaded
+```
+
+## The game console
+
+TSPE answers in the game's own console. If the console does not open, turn it
+on in the game's `config.cfg` (in `Documents\<game>\`), with the game closed:
+
+```
+uset g_developer "1"
+uset g_console "1"
+```
+
+### See which plugins loaded
+
+```
+tspe list
+```
+
+Lists every plugin in `bin\win_x64\tspe\` (each in its own folder), with its state, its version, the TSPE
+SDK it was built with and its console
+commands. A plugin's ID is its file name without `.dll`.
+
+| State | What it means |
+| :--- | :--- |
+| `loaded` | The plugin is running. |
+| `faulted` | The plugin crashed and TSPE turned it off. The game kept running. |
+| `refused` | TSPE did not load the plugin. `tspe list` says why, in short, and the log says it in full. See [Troubleshooting](./06-troubleshooting.mdx). |
+| `unloaded` | You unloaded it with `tspe unload`. |
+
+### TSPE's commands
+
+| Command | What it does |
+| :--- | :--- |
+| `tspe` | Lists TSPE's commands. Add `--help` to one for its details, such as `tspe reload --help`. |
+| `tspe list` | Plugins, their state and their console commands. |
+| `tspe --version` | TSPE's version, the game and the game's version, such as `TSPE 1.0.0 on ats 1.62.2.2`. `-v` works too. |
+| `tspe reload <plugin>` | Unloads and loads one plugin; the others keep running. |
+| `tspe reload` | Reloads every plugin, except the ones unloaded with `tspe unload`. |
+| `tspe unload <plugin>` | Unloads one plugin. It stays unloaded, even after its file changes, until `tspe load`. |
+| `tspe load <plugin>` | Loads a plugin unloaded with `tspe unload`, or one turned off after a crash. |
+| `clear` | Empties the console window. The game's `game.log.txt` keeps every line. |
+
+TSPE writes its lines in the console starting with `[tspe]`. Each plugin writes
+with its own ID, such as `[myplugin]`.
+
+### A plugin's own commands
+
+Plugins add their commands to the console, typed after the plugin's ID:
+
+```
+<plugin> <command> [arguments]
+```
+
+`<plugin>` alone lists that plugin's commands, and `<plugin> <command> --help` explains
+one.
+
+`<plugin> --version` works for every plugin, even one without commands or one that
+did not load. It prints the plugin's version and the TSPE SDK it was built with,
+and why it did not load if it did not.
+
+## Update a plugin while the game runs
+
+Replace the plugin's file in its folder, `bin\win_x64\tspe\<plugin>\`: TSPE notices and loads the new
+version. Or type `tspe reload <plugin>`. The other plugins keep running.
+
+TSPE itself is not reloaded: updating TSPE needs a game restart.
+
+## The log
+
+When something goes wrong, the log says what and which plugin.
+
+| Game | TSPE's log |
+| :--- | :--- |
+| American Truck Simulator | `Documents\American Truck Simulator\.tspe\tspe\tspe.log` |
+| Euro Truck Simulator 2 | `Documents\Euro Truck Simulator 2\.tspe\tspe\tspe.log` |
+
+Each plugin logs in its own folder next to it:
+`Documents\<game>\.tspe\<plugin>\<plugin>.log`. That folder also holds the plugin's
+own data.
+
+When you ask a plugin author for help, send them `tspe.log` and that plugin's log.
