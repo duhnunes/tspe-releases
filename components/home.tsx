@@ -214,7 +214,9 @@ export default function Home({ basePath, docsHref }: RdxHomepageProps) {
     <div className="ts-home relative">
       {/* Hero: download first */}
       <section className="px-4 pt-14 pb-12 text-center sm:pt-20">
-        <h1 className="text-5xl font-bold tracking-tight sm:text-7xl">TSPE</h1>
+        <h1>
+          <img src={link('/banner.svg')} alt="TSPE" className="mx-auto h-auto w-full max-w-md sm:max-w-lg" />
+        </h1>
         <p className="mt-2 text-sm font-medium tracking-wide text-(--rdx-highlighting) uppercase">
           Truck Simulator Plugin Extender
         </p>
