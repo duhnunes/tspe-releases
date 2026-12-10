@@ -1,0 +1,71 @@
+---
+title: Relatar um problema
+description: Onde relatar um problema com o TSPE ou com um plugin, e o que mandar.
+order: 7
+related:
+  - ./06-troubleshooting.mdx
+  - ./03-console-and-log.mdx
+---
+
+Primeiro confira a [Solução de problemas](./06-troubleshooting.mdx): a maioria
+dos problemas está lá, com a solução.
+
+## TSPE ou um plugin?
+
+- **Problema de um plugin:** a janela, o atalho ou um recurso de um plugin se
+  comporta mal, o `tspe list` mostra esse plugin como `refused` ou `faulted`,
+  ou o problema some quando você remove a pasta desse plugin. Quem corrige é o
+  autor dele: veja [Um problema com um plugin](#um-problema-com-um-plugin).
+- **Problema do TSPE:** o jogo não inicia ou trava com o TSPE instalado, a linha
+  do TSPE não aparece no menu principal, um comando `tspe` não faz o que estas
+  páginas dizem, ou o problema continua com todos os plugins removidos.
+  Relate como explicado abaixo.
+
+Não tem certeza? Relate aqui mesmo: sem problema.
+
+## Relatar um problema com o TSPE
+
+Os problemas do TSPE são relatados no GitHub, com um formulário. Você precisa
+de uma conta no GitHub; é grátis.
+
+::::steps
+
+### Junte o que o formulário pede
+
+No console do jogo:
+
+- `tspe --version`: a versão do TSPE, o jogo e a versão do jogo.
+- `tspe list`: os plugins e o estado deles.
+
+E estes arquivos:
+
+| Arquivo | Onde |
+| :--- | :--- |
+| `tspe.log` | `Documents\<game>\.tspe\tspe\` |
+| O log de um plugin envolvido | `Documents\<game>\.tspe\<plugin>\` |
+| `game.log.txt` | `Documents\<game>\` |
+
+Se o jogo não inicia, pule o console: os arquivos bastam.
+
+### Abra o formulário
+
+[Relatar um problema com o TSPE](https://github.com/duhnunes/tspe-releases/issues/new?template=bug_report.yml)
+no GitHub. Escolha o jogo, cole o que os comandos mostraram e diga o que você fez, o que
+esperava e o que aconteceu no lugar.
+
+### Anexe os logs
+
+Arraste os arquivos para o campo **Logs** do formulário e depois clique em
+**Create**. O relato é público: qualquer pessoa pode ler e dizer que acontece
+com ela também.
+
+::::
+
+Um relato por problema. Se já existe um que descreve o seu, acrescente lá o que
+é diferente no seu caso em vez de abrir um novo.
+
+## Um problema com um plugin
+
+Cada plugin é feito e corrigido pelo próprio autor: use o lugar que a página do
+plugin indica para relatos. Mande para o autor o que
+[Antes de pedir ajuda](./06-troubleshooting.mdx#antes-de-pedir-ajuda) lista.

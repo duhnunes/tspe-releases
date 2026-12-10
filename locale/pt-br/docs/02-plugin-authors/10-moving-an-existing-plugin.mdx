@@ -1,0 +1,424 @@
+---
+title: Migrando um plugin do jogo para o TSPE
+description: Traga para o TSPE um plugin do jogo (um plugin do SCS SDK) que já desenha a própria janela Dear ImGui, e mantenha a aparência dele.
+order: 10
+prerequisites:
+  - ./03-plugin-with-ui.mdx
+related:
+  - ../03-api-reference/06-ui.mdx
+  - ../03-api-reference/03-input.mdx
+---
+
+Esta página é para um plugin do jogo que já funciona sem o TSPE: uma DLL que se
+conecta ao DirectX 11 do jogo, roda o próprio Dear ImGui com o próprio tema, e
+lê o mouse e o teclado por conta própria. No TSPE, as conexões ao jogo, o
+renderizador e o código de input vão embora. A aparência fica: o código do seu
+tema continua funcionando, ele só muda de lugar.
+
+## O que muda
+
+| O seu plugin tem | No TSPE | A sua aparência |
+| :--- | :--- | :--- |
+| Hooks na swap chain, `imgui_impl_dx11`, `imgui_impl_win32` | [`ui->on_draw`](../03-api-reference/06-ui.mdx#on_draw): as suas janelas vão para o próprio ImGui do jogo | Igual |
+| O próprio contexto ImGui e o próprio `imgui.cpp`, de qualquer versão | O ImGui do jogo, 1.91.9b, vindo do `tspe_ui.dll` | Igual, depois do [passo 7](#7-acompanhe-o-imgui-1919b) |
+| Um tema definido uma vez em `ImGui::GetStyle()` | O mesmo tema, aplicado com push em volta do seu desenho | Igual, se você aplicar com push ([passo 4](#4-mantenha-o-seu-tema)) |
+| `io.Fonts->AddFontFromFileTTF` | [`ui->add_font`](../03-api-reference/06-ui.mdx#add_font), uma fonte por tamanho | Igual |
+| A própria escala para a altura da tela | Nada: o jogo escala o ImGui dele | Igual |
+| Um hook no window procedure, um cursor virtual | [`input->capture`](../03-api-reference/03-input.mdx#capture) e o cursor do jogo | Igual |
+| Um atalho lido por polling ou por hook, e o seletor de tecla dele | [`ui->hotkey_set`](../03-api-reference/06-ui.mdx#hotkey_set) e [`ui->hotkey_picker`](../03-api-reference/06-ui.mdx#hotkey_picker) | A aparência do seu seletor fica igual |
+| Um cursor congelado durante o arrasto | [`ui->hold_cursor`](../03-api-reference/06-ui.mdx#hold_cursor) | — |
+| Uma entrada de plugin de telemetria (`scs_telemetry_init`) em `plugins\` | `tspe_plugin_load`, numa pasta só dele: `tspe\<id>\` | — |
+| DLLs auxiliares e assets ao lado do plugin | A mesma pasta, `tspe\<id>\` | — |
+
+> [!WARNING] O ImGui é compartilhado
+> As suas janelas vivem no mesmo ImGui que o console do jogo e todos os outros
+> plugins. Tudo o que você muda globalmente (o estilo, `io.FontDefault`, as
+> flags de `io`) muda o deles também. Os passos abaixo mantêm toda mudança
+> dentro do seu próprio desenho.
+
+## Migre passo a passo
+
+### 1. Compile com o SDK
+
+Tire a sua cópia do Dear ImGui, os backends dele e a sua biblioteca de hooks.
+Compile com `tspe_ui_plugin()` de
+[Um plugin com janela](./03-plugin-with-ui.mdx#configuração-do-build):
+
+```diff title="CMakeLists.txt"
+-add_library(minhook STATIC ...)
+-add_library(imgui STATIC
+-  ${TP}/imgui/imgui.cpp
+-  ${TP}/imgui/imgui_draw.cpp
+-  ${TP}/imgui/imgui_tables.cpp
+-  ${TP}/imgui/imgui_widgets.cpp
+-  ${TP}/imgui/backends/imgui_impl_win32.cpp
+-  ${TP}/imgui/backends/imgui_impl_dx11.cpp)
+-
+-add_library(myplugin SHARED plugin.cpp overlay_dx11.cpp input.cpp hotkey.cpp app.cpp theme.cpp)
+-target_link_libraries(myplugin PRIVATE minhook imgui d3d11 dxgi dinput8)
++add_library(myplugin SHARED plugin.cpp app.cpp theme.cpp)
++tspe_ui_plugin(myplugin myplugin)
+```
+
+Os arquivos que só existiam para se conectar ao jogo (o overlay, a captura de
+input, o polling do atalho) foram embora. O seu código de UI (`app.cpp` e
+`theme.cpp`, aqui) fica.
+
+O `imgui_internal.h` também está no SDK, e o `tspe_ui.dll` exporta as funções
+internas do ImGui, então widgets próprios feitos com `ItemAdd` ou
+`ButtonBehavior` continuam funcionando.
+
+### 2. Substitua a entrada do plugin
+
+O TSPE carrega o seu plugin a partir de uma pasta só dele,
+`bin\win_x64\tspe\<id>\<id>.dll`, e chama `tspe_plugin_load` no lugar de
+`scs_telemetry_init`. Tudo o que o seu plugin distribui também vai nessa pasta;
+as DLLs auxiliares que ele importa são encontradas ali.
+
+```diff title="plugin.cpp"
+-SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version, const scs_telemetry_init_params_t* const params)
+-{
+-    const auto* p = static_cast<const scs_telemetry_init_params_v101_t*>(params);
+-    app::start(p->common.game_id);
+-    overlay::set_client({app::frame, app::draw});
+-    if (!overlay::install()) return SCS_RESULT_generic_error;
+-    return SCS_RESULT_ok;
+-}
++TSPE_PLUGIN_EXPORT int tspe_plugin_load(const tspe_host* host) {
++    self = host->self;
++    core = (const tspe_core_v1*)host->get_interface(TSPE_CORE_INTERFACE, TSPE_CORE_INTERFACE_V1);
++    input = (const tspe_input_v1*)host->get_interface(TSPE_INPUT_INTERFACE, TSPE_INPUT_INTERFACE_V1);
++    ui = (const tspe_ui_v1*)host->get_interface(TSPE_UI_INTERFACE, TSPE_UI_INTERFACE_V1);
++    if (!core || !input || !ui || ui->imgui_version_num != TSPE_UI_IMGUI_VERSION_NUM) return 1;
++    app::start(core->game());
++    ui->on_draw(self, draw, nullptr);
++    return 0;
++}
+
+-SCSAPI_VOID scs_telemetry_shutdown(void)
+-{
+-    overlay::uninstall();
+-    app::stop();
+-}
++TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void) { app::stop(); }
+```
+
+Acrescente `tspe_plugin_info` e `tspe_plugin_query` como no
+[seu primeiro plugin](./02-first-plugin.mdx). O seu ID vira o nome da DLL e o
+prefixo dos seus comandos de console.
+
+### 3. Desenhe no frame do jogo
+
+O seu hook de renderização criava o frame do ImGui e renderizava. Agora o jogo
+faz as duas coisas e chama você no meio:
+
+```diff title="plugin.cpp"
+-void render_frame(IDXGISwapChain* sc) {
+-    if (!g_imgui_ready && !init_for(sc)) return;
+-    poll_hotkey();
+-    if (!g_visible) return;
+-    ImGui_ImplDX11_NewFrame();
+-    ImGui_ImplWin32_NewFrame();
+-    feed_virtual_mouse();
+-    ImGui::NewFrame();
+-    app::draw();
+-    ImGui::Render();
+-    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+-}
++static void draw(const tspe_frame* frame, void*) {
++    if (!visible) return;
++    theme::push();
++    app::draw();
++    theme::pop();
++}
+```
+
+`ImGui::CreateContext`, `NewFrame`, `Render` e os backends nunca aparecem num
+plugin TSPE.
+
+### 4. Mantenha o seu tema
+
+A maioria dos temas define `ImGui::GetStyle()` uma vez, depois do
+`CreateContext`. No ImGui compartilhado, isso mudaria o estilo do console do
+jogo e de todos os outros plugins. Monte o seu estilo num `ImGuiStyle` seu, e
+aplique ele inteiro com push em volta do seu desenho:
+
+```diff title="theme.cpp"
+-void apply(float display_height) {
+-    ImGuiStyle& s = ImGui::GetStyle();
+-    s = ImGuiStyle();
++static ImGuiStyle g_style;  // the plugin's look, built once
++
++void build() {
++    ImGuiStyle& s = g_style;
++    s = ImGuiStyle();
+     s.WindowRounding = s.ChildRounding = s.FrameRounding = 0;
+     s.WindowPadding = ImVec2(14, 12);
+     s.FramePadding = ImVec2(10, 6);
+     // ... every line of your theme, unchanged ...
+     s.Colors[ImGuiCol_WindowBg] = c(kWindow);
+     s.Colors[ImGuiCol_Button] = c(kValue);
+-    s.FontScaleMain = std::clamp(display_height / 1080.0f, 1.0f, 2.0f);
+-    s.ScaleAllSizes(s.FontScaleMain);
+ }
+```
+
+Depois aplique com push cada cor e cada variável de estilo, e tire com pop no
+fim:
+
+```cpp title="theme.cpp"
+#include "imgui_internal.h"  // GetStyleVarInfo
+
+void push() {
+    for (int i = 0; i < ImGuiCol_COUNT; ++i) ImGui::PushStyleColor(i, g_style.Colors[i]);
+    for (int i = 0; i < ImGuiStyleVar_COUNT; ++i) {
+        const ImGuiStyleVarInfo* info = ImGui::GetStyleVarInfo(i);
+        const float* v = (const float*)info->GetVarPtr(&g_style);
+        if (info->Count == 1) ImGui::PushStyleVar(i, v[0]);
+        else ImGui::PushStyleVar(i, ImVec2(v[0], v[1]));
+    }
+    if (ImFont* f = ui->font(body_font)) ImGui::PushFont(f);
+}
+
+void pop() {
+    if (ui->font(body_font)) ImGui::PopFont();
+    ImGui::PopStyleVar(ImGuiStyleVar_COUNT);
+    ImGui::PopStyleColor(ImGuiCol_COUNT);
+}
+```
+
+Chame `build()` uma vez, em `tspe_plugin_load`.
+
+> [!NOTE] Por que push, e não trocar o estilo inteiro
+> Copiar o seu `ImGuiStyle` por cima do do jogo e depois de volta parece mais
+> simples. Mas se o seu plugin travar no meio, o TSPE desliga ele e fecha o que
+> ficou aberto desempilhando as pilhas do ImGui. Um estilo aplicado com push
+> está nessas pilhas e vai embora; um estilo copiado ficaria, e o console do
+> jogo continuaria com a sua aparência.
+
+As variáveis de estilo cobrem os campos que os temas definem: cores,
+paddings, espaçamentos, arredondamentos, larguras de borda, tamanhos da barra
+de rolagem e das alças, alinhamentos. Um campo sem variável de estilo, como
+`AntiAliasedLines` ou `WindowMenuButtonPosition`, fica com o valor do jogo.
+
+### 5. Fontes: uma por tamanho
+
+Peça as suas fontes ao TSPE em `tspe_plugin_load`. O jogo monta as fontes dele
+uma vez, no início, e o TSPE acrescenta as suas a elas. Use com `ui->font(id)`,
+toda vez que desenhar:
+
+```diff title="theme.cpp"
+-ImFont* body = io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/seguisb.ttf", 16.0f);
+-g_bold = io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeuib.ttf", 16.0f);
+-io.FontDefault = body;
++tspe_ui_font_desc d = {sizeof(tspe_ui_font_desc), "seguisb.ttf", 16.0f, TSPE_UI_GLYPHS_LATIN};
++body_font = ui->add_font(self, &d);
++d.file = "segoeuib.ttf";
++bold_font = ui->add_font(self, &d);
++d.size = 21.0f;
++title_font = ui->add_font(self, &d);
+```
+
+- **Não defina `io.FontDefault`**: ele é do jogo. Aplique a sua fonte de texto
+  com push em `theme::push()`, como acima.
+- **O ImGui 1.91 não tem tamanho de fonte na hora do desenho.**
+  `PushFont(font, size)` é da 1.92. Peça cada tamanho que você usa e aplique
+  essa fonte com push.
+- **Um arquivo de fonte que você distribui** vai na pasta do seu plugin:
+  `"fonts/title.ttf"` é lido de `tspe\<id>\fonts\title.ttf`.
+- `ui->font(id)` é null até o jogo montar as fontes dele, e para uma fonte
+  pedida depois disso (ela chega no próximo início do jogo). Tenha um plano B:
+  pule o push.
+
+```diff title="app.cpp"
+-if (g_bold) ImGui::PushFont(g_bold, ImGui::GetStyle().FontSizeBase * 1.3f);
++ImFont* title = ui->font(title_font);
++if (title) ImGui::PushFont(title);
+ ImGui::TextUnformatted(text);
+-if (g_bold) ImGui::PopFont();
++if (title) ImGui::PopFont();
+```
+
+### 6. Tire a sua própria escala
+
+O jogo escala o ImGui dele para a tela, e as suas janelas junto. Os tamanhos
+estão em unidades do ImGui do jogo, o tamanho que as coisas têm numa tela
+1920x1080. Se o seu plugin escalava os tamanhos pela altura da tela, remova
+isso: numa tela de 1080 linhas o seu plugin já tinha a aparência que você
+projetou, e agora ele tem essa aparência em qualquer tela.
+
+Duas coisas ainda merecem atenção:
+
+- **Posições que você salvou em pixels de tela**, como o lugar da janela numa
+  versão anterior. Converta uma vez, ou limite a
+  `ImGui::GetIO().DisplaySize`.
+- **Desenhos que precisam bater com pixels reais**, como marcar uma região da
+  tela. O frame dá o tamanho do back buffer:
+
+```cpp
+static void draw(const tspe_frame* f, void*) {
+    ImVec2 ui_size = ImGui::GetIO().DisplaySize;
+    float to_ui = ui_size.x / (float)f->width;  // back-buffer pixels -> ImGui units
+    // a region at pixel x 1920 starts at ImGui x 1920 * to_ui
+}
+```
+
+### 7. Acompanhe o ImGui 1.91.9b
+
+Todos os passos desta página funcionam com qualquer versão do ImGui que o seu
+plugin usava. O que muda é a lista de chamadas para corrigir: compile, e o
+compilador mostra quais são.
+
+:::tabs
+
+### 1.92
+
+A maioria dos plugins de hoje é compilada com a 1.92, que é mais nova que o
+ImGui do jogo. O que a 1.92 tem e a 1.91.9b não tem:
+
+| 1.92 | Na 1.91.9b |
+| :--- | :--- |
+| `PushFont(font, size)` | `PushFont(font)`, uma fonte por tamanho (acima) |
+| `style.FontSizeBase`, `style.FontScaleMain`, `style.FontScaleDpi` | Não existe: o tamanho da própria fonte, e nenhuma escala (acima) |
+| `io.Fonts->AddFontDefaultVector()`, `GetFontBaked()` | Não existe: fontes pelo `add_font` (acima) |
+| `ImGuiCol_TreeLines`, `ImGuiCol_UnsavedMarker`, `ImGuiCol_InputTextCursor`, `ImGuiCol_CheckboxSelectedBg`, `ImGuiCol_DragDropTargetBg` | Não existe: remova essas linhas |
+| `ImGuiTreeNodeFlags_DrawLines*` | Não existe: remova a flag |
+
+O seu tema também pode definir campos de estilo que a 1.91.9b não tem:
+`ImageRounding`, `MenuItemRounding`, `SelectableRounding`, `ScrollbarPadding`,
+`SeparatorSize`, `TabMinWidthBase`, `TabMinWidthShrink`, `TreeLinesSize`,
+`TreeLinesRounding`, `DragDropTargetRounding`, `InputTextCursorSize`. Remova
+essas linhas.
+
+> [!NOTE] O que isso custa à sua aparência
+> Os detalhes que esses campos desenhavam (itens de menu e selectables
+> arredondados, as linhas da árvore, o padding da barra de rolagem) ficam com a
+> aparência da própria 1.91.9b. As cores, os paddings, os espaçamentos, os
+> outros arredondamentos e as suas fontes continuam seus.
+
+### 1.91.9b
+
+A versão do próprio jogo: nada para corrigir aqui.
+
+### Mais antigas
+
+A maior parte do seu código compila como está. Nomes que mudaram desde então
+ainda funcionam na 1.91.9b, como `ImGuiCol_TabActive` (hoje
+`ImGuiCol_TabSelected`), `ImGuiChildFlags_Border` ou `GetContentRegionMax()`.
+
+Antes da 1.87, o ImGui lia as teclas pelos seus próprios códigos de tecla. Isso
+acabou, e o `ImageButton` antigo também:
+
+| Antes da 1.87 | 1.91.9b |
+| :--- | :--- |
+| `io.KeysDown[...]`, `io.KeyMap[...]`, `IsKeyPressed(VK_SPACE)` | `IsKeyDown(ImGuiKey_Space)`, `IsKeyPressed(ImGuiKey_A)` |
+| `ImageButton(texture, size, ...)` | `ImageButton("id", texture, size, ...)`: um ID primeiro |
+
+:::
+
+### 8. Input pelo TSPE
+
+O seu hook no window procedure, o raw input e o cursor virtual vão embora.
+Enquanto a sua janela está aberta, tome o mouse e o teclado do jogo; aí o
+próprio cursor do jogo move o seu ImGui:
+
+```diff title="plugin.cpp"
+-void apply_visibility(bool v) {
+-    g_visible = v;
+-    input::set_capture(v);
+-}
++static tspe_handle capture;
++
++static void set_visible(bool v) {
++    visible = v;
++    if (v && !capture) capture = input->capture(self, TSPE_CAPTURE_MOUSE | TSPE_CAPTURE_KEYBOARD);
++    if (!v && capture) {
++        core->unregister(self, capture);
++        capture = 0;
++    }
++}
+```
+
+O atalho e o cursor congelado durante o arrasto também ficam com o TSPE:
+
+```diff title="plugin.cpp"
+-poll_hotkey();  // GetAsyncKeyState every frame
++static void on_toggle(const tspe_hotkey_event*, void*) { set_visible(!visible); }
++static tspe_ui_hotkey toggle = {sizeof(tspe_ui_hotkey), 'P', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_toggle, nullptr};
++// in tspe_plugin_load, with the key from your settings:
++toggle.vk = settings.toggle_vk;
++toggle.modifiers = settings.toggle_modifiers;
++ui->hotkey_set(self, &toggle);
+```
+
+```diff title="app.cpp"
+ ImGui::DragFloat("##offset", &offset, 1.0f);
+-if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) overlay::hold_cursor();
++if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) ui->hold_cursor(self);
+```
+
+Se as suas configurações deixam o jogador escolher o atalho, mantenha a
+aparência do seu widget e entregue o trabalho dele ao
+[`hotkey_picker`](../03-api-reference/06-ui.mdx#hotkey_picker). Ele espera a
+tecla, confere com os outros plugins, troca o registro e dá a você os textos
+para desenhar, inclusive o motivo de uma recusa. O seu widget desenha a partir
+do estado dele:
+
+```diff title="app.cpp"
+-if (g_waiting) poll_new_key();  // and the checks, and the swap
+-const char* text = g_waiting ? "Press a key..." : key_name(g_cfg.toggle_vk, g_cfg.toggle_modifiers);
++tspe_ui_hotkey_state s = {sizeof(tspe_ui_hotkey_state)};
++if (ui->hotkey_picker(self, "toggle", &toggle, TSPE_UI_HOTKEY_KEEP, nullptr, &s) == TSPE_UI_HOTKEY_CHANGED) {
++    settings.toggle_vk = toggle.vk;
++    settings.toggle_modifiers = toggle.modifiers;
++    save_settings();
++}
++const char* text = s.waiting ? s.waiting_text : s.key_text;
+ bool clicked = widgets::key_button("toggle", text);  // your widget, as it was
+-if (clicked) g_waiting = true;
++if (clicked && !s.waiting) ui->hotkey_picker(self, "toggle", &toggle, TSPE_UI_HOTKEY_START, nullptr, &s);
++if (s.message[0]) widgets::note(s.message);
+```
+
+Para um clique fora do seu widget, chame com `TSPE_UI_HOTKEY_CANCEL`: o exemplo
+completo está em
+[`hotkey_picker`](../03-api-reference/06-ui.mdx#hotkey_picker).
+
+Nenhuma aparência para manter? O campo padrão do TSPE,
+[`hotkey_field`](../03-api-reference/06-ui.mdx#hotkey_field), desenha tudo para
+você numa linha.
+
+> [!WARNING] Um atalho numa letra precisa de Ctrl ou Alt
+> Se o seu plugin usava uma letra, um dígito ou o Espaço sozinhos como atalho,
+> ou com Shift apenas, o TSPE recusa: no TSPE a tecla de um atalho fica
+> escondida do jogo, inclusive com o console aberto, então ela sumiria da
+> digitação. Passe para Ctrl ou Alt, ou para uma tecla F. Veja
+> [`add_hotkey`](../03-api-reference/03-input.mdx#add_hotkey).
+
+### 9. Arquivos e pastas
+
+- **Tudo o que você distribui** (DLLs auxiliares, fontes, configuração, assets)
+  vai na pasta do seu plugin, `tspe\<id>\`, ao lado de `<id>.dll`. Encontre ela
+  com [`core->install_dir()`](../03-api-reference/02-core.mdx#install_dir). As
+  DLLs auxiliares que o seu plugin importa são encontradas ali; uma que você
+  carrega depois com `LoadLibrary` precisa de um caminho completo montado a
+  partir do `install_dir`.
+- **Posições das janelas**: o `io.IniFilename = nullptr` vai embora junto com o
+  seu contexto. O TSPE guarda o lugar das janelas no próprio `tspe_ui.ini`. Se
+  o seu plugin salvava o lugar da janela por conta própria, isso continua
+  funcionando.
+- **Os seus dados** vão para `core->data_dir()`,
+  `Documents\<game>\.tspe\<id>\`. Mova os arquivos antigos dos seus jogadores
+  para lá uma vez, no carregamento. Veja
+  [Salvando configurações e dados](./04-saving-data.mdx).
+- **O seu log** passa pelo `core->log`. Veja [Depuração](./07-debugging.mdx).
+
+## Confira antes de publicar
+
+- [ ] O console do jogo fica igual com a sua janela aberta e sem ela.
+- [ ] A sua janela fica igual em 1920x1080 ao que era antes, e em outra
+      resolução.
+- [ ] `tspe reload <id>` com a sua janela aberta: ela volta, e o jogo continua
+      rodando.
+- [ ] A página do seu plugin diz que ele precisa do TSPE, com um link. Veja
+      [Arquivos que você distribui](./08-conventions.mdx#arquivos-que-você-distribui).

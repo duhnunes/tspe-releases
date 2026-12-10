@@ -1,0 +1,104 @@
+---
+title: Idioma e unidades
+description: Acompanhe o idioma e as configurações regionais do jogo com get_variable.
+order: 6
+related:
+  - ../03-api-reference/04-console.mdx
+---
+
+Um plugin pode falar o idioma do jogador e usar as unidades dele lendo as
+próprias configurações do jogo. `console->get_variable` lê uma das variáveis de
+console do jogo como o console mostra, sem rodar nada.
+
+## O idioma do jogo
+
+`g_lang` guarda o idioma do jogo: `en_us`, `pt_br`, `de_de` e assim por diante.
+
+```cpp title="language.cpp" lineNumbers
+#include <cstring>
+#include "tspe/tspe.h"
+
+static const tspe_console_v1* console;
+static tspe_plugin* self;
+
+struct Text {
+    const char* title;
+    const char* empty;
+};
+static const Text EN = {"Trip log", "No trips yet."};
+static const Text PT = {"Diário de viagens", "Nenhuma viagem ainda."};
+static const Text* text = &EN;
+
+// true if the whole value is in out. get_variable returns the size the value
+// needs: 0 means no such setting, more than size means it was cut.
+static bool read_setting(const char* name, char* out, int size) {
+    int n = console ? console->get_variable(self, name, out, (uint32_t)size) : 0;
+    return n > 0 && n <= size;
+}
+
+static void read_language() {
+    char lang[32];
+    text = &EN;  // the fallback when there is no translation, or no console
+    if (read_setting("g_lang", lang, sizeof(lang)) && strncmp(lang, "pt_", 3) == 0)
+        text = &PT;
+}
+```
+
+Os arquivos-fonte são UTF-8: os arquivos de build do SDK compilam com
+`/utf-8`, então os acentos chegam ao jogo como estão.
+
+### Quando ler
+
+O valor muda com o jogo rodando: o jogador muda nas opções, e um perfil pode
+ter o seu próprio. Leia quando importar:
+
+- em `tspe_plugin_load`;
+- no seu callback `on_profile`, depois que um perfil é definido;
+- quando a sua janela abre.
+
+Não existe um evento para a mudança de uma configuração, então não guarde um
+valor lido uma única vez no início.
+
+### Fontes para outros alfabetos
+
+Sem uma fonte própria, a sua janela usa a fonte do jogo. Se o seu plugin pede
+uma com [`add_font`](../03-api-reference/06-ui.mdx#add_font), peça os glifos de
+que o idioma precisa:
+
+| Idiomas | Glifos |
+| :--- | :--- |
+| Alfabetos latinos (inglês, português, alemão, polonês, tcheco, ...) | `TSPE_UI_GLYPHS_LATIN` |
+| Cirílico (russo, ucraniano, búlgaro, ...) | `TSPE_UI_GLYPHS_LATIN \| TSPE_UI_GLYPHS_CYRILLIC` |
+| Grego | `TSPE_UI_GLYPHS_LATIN \| TSPE_UI_GLYPHS_GREEK` |
+
+O arquivo da fonte também precisa ter esses glifos.
+
+## Unidades e outras configurações regionais
+
+O jogo guarda as escolhas regionais do jogador em outras variáveis:
+
+| Configuração | Sobre |
+| :--- | :--- |
+| `g_mph` | Velocidade e distância |
+| `g_pounds` | Peso |
+| `g_psi` | Pressão |
+| `g_gallon` | Volume |
+| `g_mpg` | Consumo de combustível |
+| `g_fahrenheit` | Temperatura |
+| `g_currency` | Moeda |
+| `g_clock_24` | Formato do relógio |
+
+`get_variable` retorna cada uma como texto, exatamente como o console do jogo
+mostra. Para ver os valores que uma configuração assume, digite o nome dela no
+console, mude a opção no jogo e digite de novo.
+
+```cpp
+char value[32];
+if (read_setting("g_clock_24", value, sizeof(value))) {
+    // value is the text the console shows for g_clock_24
+}
+```
+
+> [!TIP] Teste no console
+> O plugin hello do SDK tem um comando para isso: `hello setting g_lang`, ou o
+> nome de qualquer outra configuração.

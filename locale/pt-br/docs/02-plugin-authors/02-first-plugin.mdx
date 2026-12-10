@@ -1,0 +1,292 @@
+---
+title: O seu primeiro plugin
+description: Compile os exemplos do SDK e depois um plugin seu que acrescenta um comando de console.
+order: 2
+related:
+  - ./03-plugin-with-ui.mdx
+  - ./04-saving-data.mdx
+  - ./07-debugging.mdx
+---
+
+## O que você precisa
+
+- **[Visual Studio 2022](https://visualstudio.microsoft.com/downloads/)**
+  (a edição Community é grátis), ou as **Build Tools for Visual Studio 2022**
+  da mesma página, com a carga de trabalho **Desktop development with C++**
+  (Desenvolvimento para desktop com C++). Ela traz o compilador.
+- **[CMake](https://cmake.org/) 3.24 ou mais novo** e
+  **[Ninja](https://ninja-build.org/)**, as ferramentas de build que os comandos
+  abaixo usam. O instalador do Visual Studio tem as duas: na carga de trabalho
+  **Desktop development with C++**, confira se **C++ CMake tools for Windows**
+  está marcado na lista à direita. Ele é uma parte recomendada da carga de
+  trabalho, não obrigatória, então marque antes de instalar.
+- **O SDK do TSPE**, pelo botão **Download the SDK** na
+  [página do TSPE](https://tspe.duhnunes.dev). Extraia em `C:\TSPE-SDK`: o
+  arquivo de build abaixo procura lá por padrão.
+- **O TSPE instalado** no jogo. Veja [Instalação](../01-players/02-installation.mdx).
+
+Novo em plugins TSPE? Leia a [Visão geral](./01-overview.mdx) antes: como o
+TSPE carrega um plugin e as regras que tornam o reload seguro.
+
+O SDK contém:
+
+```folder title="C:\TSPE-SDK"
+TSPE-SDK/
+  include/
+    tspe/
+      tspe.h
+      tspe_ui.h
+      tspe_game_imconfig.h
+  imgui/
+  lib/
+    tspe_ui.lib
+  examples/
+    hello_plugin/
+    hello_ui/
+  CMakeLists.txt
+  README.md
+  LICENSE.txt
+```
+
+| Arquivo | O que é |
+| :--- | :--- |
+| `include/tspe/tspe.h` | A API de plugins: pontos de entrada, log, renderização, input, console, perfil. Os comentários dele também servem de referência. |
+| `include/tspe/tspe_ui.h` | A API de UI: janelas Dear ImGui na própria interface do jogo, fontes. |
+| `include/tspe/tspe_game_imconfig.h` | A configuração de ImGui do jogo. Todo plugin com UI compila com ela. |
+| `imgui/` | Os headers do Dear ImGui 1.91.9b, a versão que o jogo usa (MIT). |
+| `lib/tspe_ui.lib` | Biblioteca de importação do `tspe_ui.dll`: os plugins com UI linkam com ela. |
+| `examples/hello_plugin` | Um plugin sem UI: log, desenho, comandos de console, perfil, configurações do jogo. |
+| `examples/hello_ui` | Um plugin com uma janela, um atalho, captura de mouse e teclado, fontes. |
+| `CMakeLists.txt` | Compila os dois exemplos, com `tspe_plugin()` e `tspe_ui_plugin()` para copiar para o seu projeto. |
+
+## Compile os exemplos
+
+::::steps
+
+### Abra um x64 Native Tools Command Prompt
+
+Pelo menu Iniciar: **x64 Native Tools Command Prompt for VS 2022**. Ele coloca
+o compilador, o CMake e o Ninja no path. Confira se as duas ferramentas de
+build estão lá:
+
+```bat
+cmake --version
+ninja --version
+```
+
+Se alguma não for encontrada, abra o Visual Studio Installer, escolha
+**Modify** (Modificar) e marque **C++ CMake tools for Windows**.
+
+### Compile
+
+Na pasta do SDK:
+
+```bat
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+Você fica com `build\bin\hello.dll` e `build\bin\hello_ui.dll`.
+
+### Instale e teste
+
+Cada um vai numa pasta só dele, com o nome do seu ID, em `bin\win_x64\tspe\`
+do jogo: `tspe\hello\hello.dll` e `tspe\hello_ui\hello_ui.dll`. Inicie o jogo e
+abra o console:
+
+- `tspe list` mostra os plugins carregados.
+- `hello say hi` responde pelo plugin hello.
+- `hello run tspe list` roda uma linha de console pela API e mostra o que o
+  TSPE respondeu.
+- :kbd[Ctrl + Shift + H] abre a janela do hello_ui.
+
+::::
+
+## O seu próprio plugin
+
+Este plugin acrescenta um comando de console, `myplugin hello [name]`, e
+escreve no log dele.
+
+::::steps
+
+### Escolha um ID
+
+Letras, dígitos, `_`, `-` e `.`, até 63 caracteres. O nome do arquivo da DLL
+precisa ser o ID: `myplugin.dll`. Veja em
+[Convenções](./08-conventions.mdx#o-id-do-plugin) os IDs que você não pode usar.
+
+### Escreva o plugin
+
+```cpp title="myplugin.cpp"
+// My first TSPE plugin: adds the console command "myplugin hello [name]".
+#include <cstdio>
+#include "tspe/tspe.h"
+
+static const tspe_core_v1* core;
+static const tspe_console_v1* console;
+static tspe_plugin* self;
+static int greetings;
+
+// "myplugin hello [name]": answers in the game console.
+static void cmd_hello(const tspe_command_event* event, void*) {
+    char line[256];
+    snprintf(line, sizeof(line), "hello, %s! (%d so far)", *event->args ? event->args : "driver", ++greetings);
+    console->print(self, TSPE_LOG_INFO, line);
+}
+
+static const tspe_plugin_info info = {
+    sizeof(tspe_plugin_info),       // struct_size
+    "myplugin",                     // id: the DLL must be named myplugin.dll
+    "My first plugin",              // name
+    TSPE_MAKE_VERSION(1, 0, 0),  // the plugin's own version
+    TSPE_VERSION,                // min_tspe_version: the TSPE these headers describe
+    0,                           // priority
+};
+
+TSPE_PLUGIN_EXPORT const tspe_plugin_info* tspe_plugin_query(void) { return &info; }
+
+TSPE_PLUGIN_EXPORT int tspe_plugin_load(const tspe_host* host) {
+    self = host->self;
+    core = (const tspe_core_v1*)host->get_interface(TSPE_CORE_INTERFACE, TSPE_CORE_INTERFACE_V1);
+    if (!core) return 1;  // not 0: TSPE does not load the plugin
+    console = (const tspe_console_v1*)host->get_interface(TSPE_CONSOLE_INTERFACE, TSPE_CONSOLE_INTERFACE_V1);
+    if (console) console->add_command(self, "hello", "[name]  say hello", cmd_hello, nullptr);
+    core->log(self, TSPE_LOG_INFO, "myplugin loaded");
+    return 0;
+}
+
+TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void) {
+    // The console command is removed by TSPE. Free here only what the plugin made itself.
+    core->log(self, TSPE_LOG_INFO, "myplugin unloading");
+}
+```
+
+O que cada parte faz:
+
+- **`tspe_plugin_query`** diz ao TSPE quem é o plugin: o ID, o nome e a versão,
+  e o TSPE mais antigo em que ele roda. O TSPE lê isso antes de carregar o
+  plugin, e pode ler sem carregar, então ela só retorna `info`.
+- **`tspe_plugin_load`** inicia o plugin. `host->self` é o handle do plugin,
+  passado em toda chamada. `get_interface` pede ao TSPE um grupo de funções:
+  `core` para o log, `console` para os comandos. Retornar `0` significa que o
+  plugin iniciou; qualquer outro valor e o TSPE mostra ele como `refused` no
+  `tspe list`.
+- **`cmd_hello`** roda cada vez que o jogador digita `myplugin hello`.
+  `event->args` é o que ele digitou depois (`""` se nada), e `console->print`
+  responde no console, com o prefixo `[myplugin]`.
+- **`tspe_plugin_unload`** roda antes de o TSPE descarregar o plugin: quando
+  você recarrega, remove o plugin ou fecha o jogo. O TSPE remove o comando
+  sozinho; libere aqui só o que o próprio plugin criou.
+- **`greetings`** conta as saudações. A contagem volta a `0` depois de um
+  reload, porque um reload carrega uma cópia nova da DLL.
+
+A interface de console é opcional: numa versão do jogo em que as funções de
+console não estão disponíveis, `get_interface` ainda funciona, mas
+[`available()`](../03-api-reference/04-console.mdx#available) retorna `0`, e o
+plugin deve iniciar mesmo assim.
+
+Para cada campo e valor de retorno, veja
+[Pontos de entrada](../03-api-reference/01-entry-points.mdx).
+
+### Acrescente o arquivo de build
+
+`tspe_plugin()` vem do `CMakeLists.txt` do SDK. Para um plugin com janela, use
+`tspe_ui_plugin()` no lugar (veja [Um plugin com janela](./03-plugin-with-ui.mdx)).
+
+```cmake title="CMakeLists.txt"
+cmake_minimum_required(VERSION 3.24)
+project(myplugin LANGUAGES CXX)
+
+# Where you extracted the TSPE SDK.
+set(TSPE_SDK "C:/TSPE-SDK" CACHE PATH "The extracted TSPE SDK")
+
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "TSPE plugins are 64-bit. Use the x64 toolchain.")
+endif()
+set(CMAKE_CXX_STANDARD 20)
+# Static CRT: nothing extra to install on the player's PC.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_compile_options(/utf-8)
+
+# From the SDK's CMakeLists.txt.
+function(tspe_plugin target id)
+  target_include_directories(${target} PRIVATE ${TSPE_SDK}/include)
+  set_target_properties(${target} PROPERTIES OUTPUT_NAME ${id})
+endfunction()
+
+add_library(myplugin SHARED myplugin.cpp)
+tspe_plugin(myplugin myplugin)
+```
+
+A pasta do seu plugin agora tem dois arquivos:
+
+```folder title="myplugin"
+myplugin/
+  CMakeLists.txt
+  myplugin.cpp
+```
+
+### Compile
+
+:::tabs
+
+### Prompt de comando
+
+Num x64 Native Tools Command Prompt, na pasta do seu plugin:
+
+```bat
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+Você fica com `build\myplugin.dll`. Se o SDK está em outro lugar que não
+`C:\TSPE-SDK`, acrescente `-DTSPE_SDK=<a pasta dele>` à primeira linha.
+
+### Visual Studio
+
+**File** > **Open** > **Folder** (Arquivo > Abrir > Pasta), e escolha a pasta
+do seu plugin. O Visual Studio lê o `CMakeLists.txt` sozinho. Escolha uma
+configuração na barra de ferramentas, depois **Build** > **Build All**
+(:kbd[Ctrl + Shift + B]).
+
+Você fica com `myplugin.dll` em `out\build\<configuration>\`.
+
+:::
+
+### Teste no jogo
+
+Na pasta `bin\win_x64\tspe\` do jogo, crie a pasta `myplugin\` e copie o
+`myplugin.dll` para dentro dela
+([como encontrar a pasta do jogo](../01-players/02-installation.mdx#instalar)).
+Inicie o jogo, abra o console (se ele não abrir, veja
+[O console do jogo](../01-players/03-console-and-log.mdx#o-console-do-jogo)) e
+digite:
+
+```
+myplugin hello
+myplugin hello Ana
+```
+
+`myplugin` sozinho lista os comandos do plugin. O log fica em
+`Documents\<game>\.tspe\myplugin\myplugin.log`.
+
+Não aconteceu nada? Digite `tspe list`. Se `myplugin` aparece como `refused`, o
+motivo vem logo depois; se ele nem aparece, confira os nomes da pasta e do
+arquivo. Veja [Solução de problemas](../01-players/06-troubleshooting.mdx#um-plugin-é-recusado).
+
+::::
+
+## Mude o plugin com o jogo rodando
+
+Compile de novo e copie o novo `myplugin.dll` por cima do antigo: o TSPE
+percebe, descarrega a versão antiga e carrega a nova. Ou digite
+`tspe reload myplugin`. Sem reiniciar o jogo.
+
+O TSPE carrega cada plugin a partir de uma cópia do arquivo, então o jogo nunca
+trava o `myplugin.dll` e você pode sobrescrever ele a qualquer momento.
+
+## Próximos passos
+
+- [Um plugin com janela](./03-plugin-with-ui.mdx): ImGui, um atalho, o mouse.
+- [Convenções](./08-conventions.mdx): arquivos, pastas e o que distribuir.
+- [Versões](./09-versions.mdx): em qual TSPE o seu plugin roda.

@@ -1,0 +1,380 @@
+---
+title: UI
+description: tspe.ui (tspe_ui.dll) — janelas Dear ImGui na própria interface do jogo, fontes, arrastos longos, atalhos que o jogador pode mudar.
+order: 6
+related:
+  - ../02-plugin-authors/03-plugin-with-ui.mdx
+  - ../02-plugin-authors/05-drawing.mdx
+---
+
+Header: `tspe/tspe_ui.h`. Linke o `tspe_ui.lib`. O guia é
+[Um plugin com janela](../02-plugin-authors/03-plugin-with-ui.mdx).
+
+```c
+const tspe_ui_v1* ui = (const tspe_ui_v1*)host->get_interface(TSPE_UI_INTERFACE, TSPE_UI_INTERFACE_V1);
+```
+
+## Compilando com ela
+
+- Os plugins compilam com a mesma versão do Dear ImGui que o jogo, a 1.91.9b
+  (`TSPE_UI_IMGUI_VERSION_NUM`), e com a configuração de ImGui do jogo,
+  `tspe/tspe_game_imconfig.h`. O `tspe_ui.h` define essa configuração e se
+  recusa a compilar com outro layout de vértice.
+- O código do ImGui fica no `tspe_ui.dll`: não compile o seu próprio
+  `imgui.cpp`.
+
+## tspe_ui_v1
+
+### imgui_version_num
+
+```c
+uint32_t imgui_version_num;
+```
+
+A versão do ImGui do módulo de UI do TSPE. Compare com
+`TSPE_UI_IMGUI_VERSION_NUM` e recuse carregar se forem diferentes.
+
+```cpp
+if (ui->imgui_version_num != TSPE_UI_IMGUI_VERSION_NUM) {
+    core->log(self, TSPE_LOG_ERROR, "built against another Dear ImGui version");
+    return 2;  // from tspe_plugin_load: the plugin does not start
+}
+```
+
+### on_draw
+
+```c
+tspe_handle (*on_draw)(tspe_plugin* plugin, tspe_draw_fn fn, void* user);
+typedef void (*tspe_draw_fn)(const tspe_frame* frame, void* user);
+```
+
+Chama `fn` a cada frame, entre `ImGui::NewFrame` e `ImGui::Render`, na thread
+principal. Chame `ImGui::Begin` e `ImGui::End` dentro dele. Aplique e tire os
+seus próprios estilos (push e pop) dentro do callback.
+
+As suas janelas estão nas unidades do ImGui do jogo, que o jogo escala para a
+tela. Posicione com `ImGui::GetIO().DisplaySize`, não com o `width` e o
+`height` do frame (pixels do back buffer):
+
+```cpp
+ImVec2 screen = ImGui::GetIO().DisplaySize;
+ImGui::SetNextWindowPos(ImVec2(screen.x - 20.0f, 20.0f), ImGuiCond_FirstUseEver, ImVec2(1.0f, 0.0f));  // top right
+```
+
+```cpp
+static void draw(const tspe_frame*, void*) {
+    if (!open) return;
+    if (ImGui::Begin("My plugin", &open)) ImGui::TextUnformatted("Hello");
+    ImGui::End();
+}
+
+// in tspe_plugin_load:
+ui->on_draw(self, draw, nullptr);
+```
+
+Para desenhar sem janela, use as draw lists do ImGui aqui: veja
+[Desenhando na imagem do jogo](../02-plugin-authors/05-drawing.mdx#com-draw-lists-do-imgui).
+
+### add_font
+
+```c
+int (*add_font)(tspe_plugin* plugin, const tspe_ui_font_desc* desc);
+```
+
+Uma fonte para as suas janelas. Chame em `tspe_plugin_load`. Retorna um ID
+(`>= 0`), ou `-1` com o motivo no seu log. O mesmo arquivo, tamanho e glifos,
+de qualquer plugin ou depois de um reload, dão o mesmo ID.
+
+| Campo de `tspe_ui_font_desc` | Significado |
+| :--- | :--- |
+| `struct_size` | `sizeof(tspe_ui_font_desc)`. |
+| `file` | Um arquivo TrueType ou OpenType: um caminho completo; um caminho relativo à pasta do próprio plugin, [`install_dir`](./02-core.mdx#install_dir) (`fonts/x.ttf`); ou o nome de um arquivo na pasta Fonts do Windows (`segoeuib.ttf`). |
+| `size` | Pixels nas unidades do ImGui do jogo (uma tela 1920x1080): de 6 a 96. |
+| `glyphs` | `TSPE_UI_GLYPHS_LATIN`, `TSPE_UI_GLYPHS_CYRILLIC`, `TSPE_UI_GLYPHS_GREEK`, combinados com `\|`. `0` significa latino. O latino básico e o Latin-1 sempre entram. |
+
+`TSPE_UI_GLYPHS_LATIN` acrescenta o Latin Extended-A e B, pontuação (travessões,
+aspas, marcador) e símbolos de moeda.
+
+O jogo monta as fontes dele uma vez, quando o ImGui dele inicia. Uma fonte
+pedida depois chega no próximo início do jogo. Não acrescente fontes ao
+`io.Fonts` por conta própria.
+
+### font
+
+```c
+ImFont* (*font)(int id);
+```
+
+A fonte de um ID, ou null: não montada (pedida depois de o jogo montar as
+fontes dele, ou o arquivo não pôde ser usado; veja o seu log). Chame na hora de
+desenhar; não guarde o ponteiro.
+
+```cpp
+ImFont* f = ui->font(id);
+if (f) ImGui::PushFont(f);
+// ...
+if (f) ImGui::PopFont();
+```
+
+### hold_cursor
+
+```c
+void (*hold_cursor)(tspe_plugin* plugin);
+```
+
+Mantém um arrasto andando além da borda da tela. Chame a cada frame enquanto
+um campo de arrasto está sendo arrastado. Enquanto você continua chamando, o
+cursor fica onde o arrasto começou, escondido, e o arrasto segue o movimento do
+mouse. Quando você para de chamar, o cursor aparece de novo onde estava. Só
+funciona enquanto o jogo é a janela em primeiro plano.
+
+```cpp
+ImGui::DragFloat("distance", &distance, 1.0f);
+if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    ui->hold_cursor(self);
+```
+
+### hotkey_set
+
+> [!NOTE] Atalhos que o jogador pode mudar
+> Um recurso, duas formas de desenhar. O [`hotkey_set`](#hotkey_set) registra a
+> tecla no carregamento. Na sua janela, desenhe o campo padrão do TSPE com
+> [`hotkey_field`](#hotkey_field), ou o seu próprio widget sobre o
+> [`hotkey_picker`](#hotkey_picker). Os dois fazem o mesmo trabalho: pausam os
+> atalhos, leem a tecla, deixam o Esc cancelar, conferem a tecla com os outros
+> plugins, registram ela ou mantêm a antiga, e dizem por que uma tecla foi
+> recusada. [`check_hotkey`](./03-input.mdx#check_hotkey) e
+> [`pause_hotkeys`](./03-input.mdx#pause_hotkeys) são as ferramentas de baixo
+> nível por trás deles.
+
+```c
+int (*hotkey_set)(tspe_plugin* plugin, tspe_ui_hotkey* key);
+```
+
+Registra `key->vk` e `key->modifiers` para rodar `key->fn`, do mesmo jeito que
+o [`add_hotkey`](./03-input.mdx#add_hotkey), no lugar da tecla que a estrutura
+tinha. Chame em `tspe_plugin_load` com a tecla que o jogador salvou, ou com o
+seu padrão.
+
+Retorna `1` quando a tecla funciona. Retorna `0` quando o TSPE recusa:
+`key->problem` diz o motivo, o jogador vê a mensagem do TSPE na tela, e o seu
+campo ou widget mostra o motivo também. Um `vk` igual a `0` remove a tecla e
+retorna `1`.
+
+Um `1` também limpa uma recusa anterior da estrutura. Então, quando a tecla
+salva for recusada, chame de novo com o seu padrão: o campo não mostra recusa,
+e a mensagem do TSPE na tela já avisou o jogador. Registre a troca no log se
+quiser que ela fique registrada.
+
+Mantenha a estrutura enquanto o seu plugin estiver carregado (uma `static`), e
+preencha só os cinco primeiros campos. O TSPE escreve o resto:
+
+| Campo de `tspe_ui_hotkey` | Significado |
+| :--- | :--- |
+| `struct_size` | `sizeof(tspe_ui_hotkey)`. |
+| `vk` | A tecla, um código de tecla virtual do Windows; `0` para nenhuma. Salve. |
+| `modifiers` | `TSPE_KEY_CTRL`, `TSPE_KEY_SHIFT`, `TSPE_KEY_ALT`, combinados com `\|`. Salve. |
+| `fn`, `user` | O que a tecla roda, como no `add_hotkey`. |
+| `handle` | Escrito pelo TSPE: o registro; `0` enquanto a tecla não funciona. |
+| `problem` | Escrito pelo TSPE: o resultado do [`check_hotkey`](./03-input.mdx#check_hotkey) para a última tecla recusada; `TSPE_HOTKEY_OK` quando nenhuma foi. |
+| `refused_vk`, `refused_modifiers` | Escrito pelo TSPE: essa tecla recusada. |
+| `owner` | Escrito pelo TSPE: com `TSPE_HOTKEY_TAKEN`, o ID do plugin que tem a tecla. |
+
+```cpp
+static void on_toggle(const tspe_hotkey_event*, void*) { set_open(!open); }
+static tspe_ui_hotkey toggle = {sizeof(tspe_ui_hotkey), 'P', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_toggle, nullptr};
+
+// in tspe_plugin_load, after reading your settings:
+toggle.vk = settings.toggle_vk;
+toggle.modifiers = settings.toggle_modifiers;
+if (!ui->hotkey_set(self, &toggle)) {
+    core->log(self, TSPE_LOG_WARNING, "the saved hotkey was refused; using Ctrl+Shift+P");
+    toggle.vk = 'P';
+    toggle.modifiers = TSPE_KEY_CTRL | TSPE_KEY_SHIFT;
+    ui->hotkey_set(self, &toggle);  // may be refused too: the player picks another in the field
+}
+```
+
+### hotkey_field
+
+```c
+int (*hotkey_field)(tspe_plugin* plugin, const char* label, tspe_ui_hotkey* key,
+                    const tspe_ui_hotkey_options* options);
+```
+
+A aparência padrão do TSPE para escolher a tecla: o
+[`hotkey_picker`](#hotkey_picker) desenhado como um botão do ImGui, com o
+motivo de uma recusa embaixo. Chame dentro do seu callback de desenho, entre
+`ImGui::Begin` e `ImGui::End`, com a estrutura que você passou ao
+[`hotkey_set`](#hotkey_set).
+
+O campo mostra a tecla. Clicado, ele espera uma nova: enquanto isso nenhum
+atalho dispara, nem de outro plugin nem os seus, e nenhuma tecla chega ao jogo
+nem ao ImGui dele, então nenhuma janela, menu ou atalho reage à tecla que está
+sendo escolhida. O Esc, um clique em outro lugar, ou o campo deixar de ser
+desenhado (a sua janela fechou) cancelam a espera.
+
+Uma tecla que o TSPE recusa (outro plugin tem ela, ou ela digita texto sem
+Ctrl nem Alt) não é aceita. O campo ganha uma borda vermelha e diz o motivo
+numa linha a mais logo embaixo, e a tecla antiga continua funcionando. Nenhum
+aviso aparece na tela nesse caso: o campo já avisa o jogador.
+
+| Retorna | Significado |
+| :--- | :--- |
+| `TSPE_UI_HOTKEY_UNCHANGED` (0) | Nada de novo neste frame. |
+| `TSPE_UI_HOTKEY_CHANGED` (1) | O jogador escolheu uma tecla e ela já funciona. Salve `key->vk` e `key->modifiers`. |
+| `TSPE_UI_HOTKEY_REFUSED` (2) | O jogador escolheu uma tecla que o TSPE recusou. O campo diz o motivo; a tecla antiga fica. |
+
+`label` aparece à direita do campo, como nos widgets do próprio ImGui, e
+também é o ID dele no ImGui: use `"##toggle"` para um campo sem rótulo. A
+largura dele é a item width do ImGui: chame `ImGui::SetNextItemWidth` antes,
+como nos widgets do próprio ImGui. A linha da recusa quebra nessa largura e,
+por padrão, só aparece enquanto existe uma recusa, então as linhas de baixo
+descem quando uma aparece. `TSPE_UI_HOTKEY_KEEP_MESSAGE_LINE` mantém a linha
+lá, vazia, para nada se mexer (uma mensagem longa ainda pode quebrar numa
+segunda linha).
+
+O campo é desenhado com o estilo atual do ImGui: aplique as suas cores e a sua
+fonte em volta dele como em qualquer widget.
+
+Recomendamos a linha mantida e uma fonte menor para a mensagem:
+
+```cpp
+// in tspe_plugin_load:
+tspe_ui_font_desc message = {sizeof(tspe_ui_font_desc), "segoeui.ttf", 14, TSPE_UI_GLYPHS_LATIN};
+small_font = ui->add_font(self, &message);
+
+// in draw, inside your window:
+tspe_ui_hotkey_options opt = {sizeof(tspe_ui_hotkey_options)};
+opt.message_font = small_font >= 0 ? ui->font(small_font) : nullptr;
+opt.flags = TSPE_UI_HOTKEY_KEEP_MESSAGE_LINE;
+if (ui->hotkey_field(self, "Open the window", &toggle, &opt) == TSPE_UI_HOTKEY_CHANGED) {
+    settings.toggle_vk = toggle.vk;
+    settings.toggle_modifiers = toggle.modifiers;
+    save_settings();
+}
+```
+
+`options` pode ser null: textos em inglês, vermelho, a fonte atual, e a linha
+da mensagem só enquanto existe uma recusa. Um campo zero ou null fica com o
+padrão. O [`hotkey_picker`](#hotkey_picker) usa só os textos:
+
+| Campo de `tspe_ui_hotkey_options` | Padrão |
+| :--- | :--- |
+| `struct_size` | `sizeof(tspe_ui_hotkey_options)`. |
+| `none` | `"None"`: mostrado quando `vk` é `0`. |
+| `waiting` | `"Press a key (Esc cancels)"` |
+| `taken` | `"{key} is already used by {plugin}"` |
+| `types_text` | `"{key} types text: use it with Ctrl or Alt"` |
+| `error_color` | `0`: vermelho. Senão, uma cor `IM_COL32` para a borda e a mensagem. |
+| `message_font` | Null: a fonte atual. Senão, a fonte da mensagem embaixo do campo, como uma menor vinda de [`font`](#font). Defina a cada frame: não guarde o ponteiro. |
+| `flags` | `0`. `TSPE_UI_HOTKEY_KEEP_MESSAGE_LINE`: a linha da mensagem fica sempre lá, vazia quando não há recusa. |
+
+Em `taken` e `types_text`, `{key}` vira a tecla, como em "Ctrl+Shift+P", e
+`{plugin}` o ID do outro plugin. Os textos são UTF-8.
+
+```cpp
+tspe_ui_hotkey_options opt = {sizeof(tspe_ui_hotkey_options)};
+opt.none = "Nenhuma";
+opt.waiting = "Aperte uma tecla (Esc cancela)";
+opt.taken = "{key} já é usada por {plugin}";
+opt.types_text = "{key} digita texto: use com Ctrl ou Alt";
+opt.flags = TSPE_UI_HOTKEY_KEEP_MESSAGE_LINE;
+ui->hotkey_field(self, "Abrir a janela", &toggle, &opt);
+```
+
+Para uma aparência sua, desenhe o seu widget sobre o
+[`hotkey_picker`](#hotkey_picker).
+
+### hotkey_picker
+
+```c
+int (*hotkey_picker)(tspe_plugin* plugin, const char* id, tspe_ui_hotkey* key, int action,
+                     const tspe_ui_hotkey_options* options, tspe_ui_hotkey_state* state);
+```
+
+Tudo o que o [`hotkey_field`](#hotkey_field) faz, menos o desenho. Você desenha
+o widget que quiser (um ícone dentro dele, a mensagem em qualquer lugar, uma
+animação enquanto ele espera) a partir do estado que ele preenche. O TSPE faz o
+resto, como no campo: enquanto ele espera nenhum atalho dispara e nenhuma tecla
+chega ao jogo nem ao ImGui dele; ele lê a tecla, o Esc cancela, ele confere e
+registra a tecla, ou mantém a antiga e explica o motivo; uma tecla ainda
+pressionada depois não dispara.
+
+Chame dentro da sua janela, em todo frame em que o widget aparece, em dois
+passos:
+
+1. Com `TSPE_UI_HOTKEY_KEEP`, antes de desenhar: ele lê uma tecla que o jogador
+   apertou e preenche o estado.
+2. Desenhe o seu widget. Se ele foi clicado, chame de novo com
+   `TSPE_UI_HOTKEY_START`. Para um clique em outro lugar, ou o seu próprio botão
+   de cancelar, chame com `TSPE_UI_HOTKEY_CANCEL`.
+
+Um seletor que não é chamado num frame (a janela dele fechou) para de esperar.
+
+| Argumento | Significado |
+| :--- | :--- |
+| `id` | O nome do seletor, único na sua janela: ele passa pela pilha de IDs do ImGui. |
+| `key` | A estrutura que você passou ao [`hotkey_set`](#hotkey_set). |
+| `action` | `TSPE_UI_HOTKEY_KEEP` (0): só roda e dá o estado. `TSPE_UI_HOTKEY_START` (1): começa a esperar uma tecla. `TSPE_UI_HOTKEY_CANCEL` (2): para de esperar. |
+| `options` | Os seus textos, como no [`hotkey_field`](#hotkey_field); só os textos são usados. Pode ser null. |
+| `state` | Preenchido pelo TSPE. Defina `struct_size` antes. |
+
+Ela retorna `state->result`: `TSPE_UI_HOTKEY_UNCHANGED`, `_CHANGED` ou
+`_REFUSED`, como no [`hotkey_field`](#hotkey_field). Em `CHANGED`, salve
+`key->vk` e `key->modifiers`.
+
+| Campo de `tspe_ui_hotkey_state` | Significado |
+| :--- | :--- |
+| `struct_size` | `sizeof(tspe_ui_hotkey_state)`. |
+| `waiting` | `1` enquanto ele espera a tecla do jogador. |
+| `result` | O que aconteceu nesta chamada. |
+| `key_text` | A tecla como o jogador conhece ("Ctrl+Shift+P"), ou o seu texto `none` quando não há tecla. |
+| `waiting_text` | O seu texto `waiting`, para mostrar enquanto ele espera. |
+| `message` | Por que a última tecla que o jogador escolheu foi recusada, com os seus textos; vazio quando não há recusa. |
+
+Um botão arredondado que pulsa enquanto espera, com a mensagem à direita:
+
+```cpp lineNumbers
+#include <cmath>
+#include <cstdio>
+
+static void hotkey_button() {
+    tspe_ui_hotkey_state s = {sizeof(tspe_ui_hotkey_state)};
+    if (ui->hotkey_picker(self, "toggle", &toggle, TSPE_UI_HOTKEY_KEEP, nullptr, &s) == TSPE_UI_HOTKEY_CHANGED) {
+        settings.toggle_vk = toggle.vk;
+        settings.toggle_modifiers = toggle.modifiers;
+        save_settings();
+    }
+
+    // Your look.
+    float alpha = s.waiting ? 0.55f + 0.45f * std::sin((float)ImGui::GetTime() * 6.0f) : 1.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12.0f);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.15f, 0.45f, 0.25f, alpha));
+    char text[160];
+    snprintf(text, sizeof(text), "%s###toggle_button", s.waiting ? s.waiting_text : s.key_text);
+    bool clicked = ImGui::Button(text);
+    bool hovered = ImGui::IsItemHovered();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    if (s.message[0]) {
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "%s", s.message);
+    }
+
+    // What the player did with it.
+    if (clicked && !s.waiting)
+        ui->hotkey_picker(self, "toggle", &toggle, TSPE_UI_HOTKEY_START, nullptr, &s);
+    else if (s.waiting && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !hovered)
+        ui->hotkey_picker(self, "toggle", &toggle, TSPE_UI_HOTKEY_CANCEL, nullptr, &s);
+}
+```
+
+`###toggle_button` mantém o mesmo ID do botão no ImGui enquanto o texto dele
+muda.
+
+## Segurança no reload
+
+Não entregue ao ImGui ponteiros para dentro da sua DLL que vivam mais que o seu
+callback, como um `ImGuiSettingsHandler`. As fontes de `add_font` são seguras:
+o TSPE guarda elas.

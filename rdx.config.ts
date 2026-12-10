@@ -1,5 +1,5 @@
 import { defineConfig } from '@lexibase/rdx'
-import Home from './components/home'
+import { i18n } from '@lexibase/rdx-i18n'
 
 export default defineConfig({
   // Served at the root of its own subdomain, tspe.duhnunes.dev: no basePath.
@@ -43,13 +43,30 @@ export default defineConfig({
       showToggleMode: true,
     },
   },
-  // The landing page at '/': components/home.tsx (download first). It reads
-  // the version from vercel.json through release.ts; a mismatch fails the build.
+  // The landing page at '/': components/home.tsx (download first), translated
+  // through locale/<code>/home.json. It reads the version from vercel.json
+  // through release.ts; a mismatch fails the build.
   homepage: {
     enabled: true,
-    component: Home,
+    translations: true,
   },
   theme: {
     defaultTheme: 'dark',
   },
+  // Content languages: English is the original in docs/; the translations live
+  // in locale/<code>/docs/. They are a one-time translation of the 1.0 site, not
+  // kept in step with later edits.
+  plugins: [
+    i18n({
+      locales: [
+        { code: 'en', label: 'English' },
+        { code: 'pt-BR', label: 'Português (Brasil)' },
+        { code: 'es', label: 'Español' },
+        { code: 'cs', label: 'Čeština' },
+        { code: 'de', label: 'Deutsch' },
+        { code: 'ru', label: 'Русский' },
+        { code: 'fr', label: 'Français' },
+      ],
+    }),
+  ],
 })

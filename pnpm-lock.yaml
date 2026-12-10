@@ -11,6 +11,9 @@ importers:
       '@lexibase/rdx':
         specifier: 7.2.1
         version: 7.2.1(@types/react@19.3.0)(next@16.5.0(@types/node@22.20.7)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@lexibase/rdx-i18n':
+        specifier: 1.0.16
+        version: 1.0.16(react@19.3.1)
       next:
         specifier: ^16.4.6
         version: 16.5.0(@types/node@22.20.7)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -273,6 +276,10 @@ packages:
 
   '@lexibase/rdx-core@4.0.1':
     resolution: {integrity: sha512-xCv/7BlbHWVy3c3oZ5mjLOrIPWij7iCPLdLQlIrREPP3556rtH3ovPmvgULYqaK+wpgpuuvqh4oLabukrsEzWw==}
+    engines: {node: ^22.18.0 || ^24.11.0}
+
+  '@lexibase/rdx-i18n@1.0.16':
+    resolution: {integrity: sha512-oXXfhUnzC2KW3YAl0DrfbZfjCtZnycT8PLZmNPWdEdw2+1CVb6fheEYy+1QBF9+L9pn2zU5A9FxFGAXaakukvA==}
     engines: {node: ^22.18.0 || ^24.11.0}
 
   '@lexibase/rdx-next@7.2.0':
@@ -1836,6 +1843,14 @@ snapshots:
       remark-stringify: 11.0.0
       shiki: 4.6.0
       unified: 11.0.5
+    transitivePeerDependencies:
+      - react
+      - supports-color
+
+  '@lexibase/rdx-i18n@1.0.16(react@19.3.1)':
+    dependencies:
+      '@lexibase/rdx-core': 4.0.1(react@19.3.1)
+      '@lexibase/rdx-types': 2.9.0(react@19.3.1)
     transitivePeerDependencies:
       - react
       - supports-color

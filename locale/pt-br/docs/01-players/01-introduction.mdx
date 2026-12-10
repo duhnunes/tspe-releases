@@ -1,0 +1,42 @@
+---
+title: Introdução
+description: O que é o TSPE, o que ele faz pelos plugins que você instala e o que ele nunca toca.
+order: 1
+---
+
+O TSPE (Truck Simulator Plugin Extender) é a camada sobre a qual os plugins TSPE
+rodam, para American Truck Simulator e Euro Truck Simulator 2. Sozinho, ele não
+muda nada no jogo: instale quando um plugin pedir.
+
+> [!NOTE]
+> O TSPE é um projeto não oficial da comunidade. Ele não é afiliado, endossado
+> nem suportado pela SCS Software.
+
+## O que ele faz por você
+
+- **Uma instalação para todos os plugins TSPE.** Você instala o TSPE uma vez;
+  cada plugin é um único arquivo na pasta `tspe`.
+- **Plugins que não quebram uns aos outros.** Os plugins nunca mudam o jogo
+  por conta própria. Eles pedem ao TSPE, e o TSPE remove tudo o que um plugin
+  pediu quando esse plugin é descarregado.
+- **Quem é desligado é o plugin que travou, não o jogo.** Quando um plugin trava
+  dentro do próprio código, o TSPE desliga esse plugin e avisa no console do
+  jogo e no log.
+- **Plugins carregam e recarregam com o jogo rodando.** Atualizar um plugin não
+  exige reiniciar o jogo. Veja [O console e o log](./03-console-and-log.mdx).
+
+## O que ele nunca toca
+
+O TSPE nunca muda os arquivos do jogo, os seus saves nem os seus perfis. Os
+arquivos dele ficam na pasta `bin\win_x64` do jogo, ao lado dos arquivos do
+próprio jogo, e ele guarda o log e os dados de cada plugin numa pasta só dele em
+Documentos (`.tspe`).
+
+## Onde baixar
+
+O TSPE só é baixado da página oficial,
+[tspe.duhnunes.dev](https://tspe.duhnunes.dev). Os plugins apontam para essa
+página; eles nunca incluem os arquivos do TSPE. Uma cópia encontrada em
+qualquer outro lugar pode estar velha ou modificada.
+
+Próximo passo: [instale o TSPE](./02-installation.mdx).

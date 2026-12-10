@@ -1,11 +1,13 @@
-import type { ReactNode } from 'react'
-import { withBasePath, type RdxHomepageProps } from '@lexibase/rdx'
+import { Fragment, type ReactNode } from 'react'
+import { withBasePath, type RdxTranslatedHomepageProps } from '@lexibase/rdx'
 
 import { DOWNLOAD_PATH, SDK_PATH, TSPE_VERSION } from '../release'
 
-// The landing page at '/' (homepage.component in rdx.config.ts): download
+// The landing page at '/' (homepage.translations in rdx.config.ts): download
 // first, then who TSPE is for. Every claim matches TSPE as released; the
-// version comes from vercel.json through release.ts.
+// version comes from vercel.json through release.ts. Every phrase goes through
+// a literal t('...') call, translated in locale/<code>/home.json; run
+// `pnpm rdx i18n sync` after changing one.
 
 // false until the first public release exists: the download buttons would
 // lead to a missing GitHub file. Set to true with the first release.
@@ -148,67 +150,89 @@ function Audience({
   )
 }
 
-const FEATURES: [icon: ReactNode, title: string, text: string][] = [
-  [
-    ICONS.reload,
-    'Reload a plugin while you drive',
-    'Any plugin can be unloaded, loaded or reloaded from the game console, without restarting the game and without touching the other plugins.',
-  ],
-  [
-    ICONS.shield,
-    'A crashing plugin is turned off',
-    'When a plugin crashes inside its own code, TSPE turns that plugin off and says so in the console and the log. The game keeps running.',
-  ],
-  [
-    ICONS.window,
-    "Windows in the game's own UI",
-    "Plugins draw their windows with Dear ImGui, in the game's own interface, next to its console.",
-  ],
-  [
-    ICONS.terminal,
-    'Console commands',
-    'Each plugin adds its own commands to the game console, typed as "<plugin> <command>", with help built in.',
-  ],
-  [
-    ICONS.keyboard,
-    'Hotkeys and input',
-    'Plugins register hotkeys and take the mouse and keyboard when they need them, one owner at a time.',
-  ],
-  [
-    ICONS.folder,
-    'Data per profile',
-    "Each plugin gets its own folder, and one per game profile, outside the game's files.",
-  ],
-]
+/**
+ * Puts elements into a translated phrase: rich('Open {path}.', { path: <code>…</code> }).
+ * The phrase keeps its placeholders through t(), so each language can move them.
+ */
+function rich(text: string, parts: Record<string, ReactNode>): ReactNode {
+  return text.split(/(\{\w+\})/).map((piece, i) => {
+    const name = /^\{(\w+)\}$/.exec(piece)?.[1]
+    return <Fragment key={i}>{name && name in parts ? parts[name] : piece}</Fragment>
+  })
+}
 
-const STEPS: [title: string, text: ReactNode][] = [
-  [
-    'Open the game folder',
-    <>
-      The game&apos;s <code>bin\win_x64</code> folder. In Steam: right-click the game, then Manage, Browse local
-      files.
-    </>,
-  ],
-  [
-    'Extract TSPE there',
-    <>
-      You get <code>winmm.dll</code>, <code>tspe.dll</code> and a <code>tspe</code> folder. Another{' '}
-      <code>winmm.dll</code> already there? Read the guide first.
-    </>,
-  ],
-  [
-    'Add your plugins',
-    <>
-      Each TSPE plugin gets a folder of its own in <code>bin\win_x64\tspe\</code>. Start the game: <code>tspe list</code> in the console
-      shows what loaded.
-    </>,
-  ],
-]
-
-export default function Home({ basePath, docsHref }: RdxHomepageProps) {
+export default function Home({ basePath, docsHref, t }: RdxTranslatedHomepageProps) {
   const link = (path: string) => withBasePath(path, basePath)
-  const DOCS = link(docsHref)
-  const INSTALL = link('/docs/players/installation')
+  // docsHref is the docs root of the page's language, such as /pt-br/docs.
+  const doc = (path = '') => link(`${docsHref}${path}`)
+  const DOCS = doc()
+  const INSTALL = doc('/players/installation')
+  const code = (text: string) => <code>{text}</code>
+
+  const features: [icon: ReactNode, title: string, text: string][] = [
+    [
+      ICONS.reload,
+      t('Reload a plugin while you drive'),
+      t(
+        'Any plugin can be unloaded, loaded or reloaded from the game console, without restarting the game and without touching the other plugins.',
+      ),
+    ],
+    [
+      ICONS.shield,
+      t('A crashing plugin is turned off'),
+      t(
+        'When a plugin crashes inside its own code, TSPE turns that plugin off and says so in the console and the log. The game keeps running.',
+      ),
+    ],
+    [
+      ICONS.window,
+      t("Windows in the game's own UI"),
+      t("Plugins draw their windows with Dear ImGui, in the game's own interface, next to its console."),
+    ],
+    [
+      ICONS.terminal,
+      t('Console commands'),
+      t(
+        'Each plugin adds its own commands to the game console, typed as "<plugin> <command>", with help built in.',
+      ),
+    ],
+    [
+      ICONS.keyboard,
+      t('Hotkeys and input'),
+      t('Plugins register hotkeys and take the mouse and keyboard when they need them, one owner at a time.'),
+    ],
+    [
+      ICONS.folder,
+      t('Data per profile'),
+      t("Each plugin gets its own folder, and one per game profile, outside the game's files."),
+    ],
+  ]
+
+  const steps: [title: string, text: ReactNode][] = [
+    [
+      t('Open the game folder'),
+      rich(t("The game's {path} folder. In Steam: right-click the game, then Manage, Browse local files."), {
+        path: code('bin\\win_x64'),
+      }),
+    ],
+    [
+      t('Extract TSPE there'),
+      rich(
+        t('You get {winmm}, {tspe} and a {folder} folder. Another {winmm} already there? Read the guide first.'),
+        { winmm: code('winmm.dll'), tspe: code('tspe.dll'), folder: code('tspe') },
+      ),
+    ],
+    [
+      t('Add your plugins'),
+      rich(
+        t(
+          'Each TSPE plugin gets a folder of its own in {folder}. Start the game: {list} in the console shows what loaded.',
+        ),
+        { folder: code('bin\\win_x64\\tspe\\'), list: code('tspe list') },
+      ),
+    ],
+  ]
+
   return (
     // relative: keeps the sr-only heading positioned inside the scrolling main.
     <div className="ts-home relative">
@@ -221,26 +245,26 @@ export default function Home({ basePath, docsHref }: RdxHomepageProps) {
           Truck Simulator Plugin Extender
         </p>
         <p className="mx-auto mt-5 max-w-xl text-lg text-muted-foreground sm:text-xl">
-          The layer that TSPE plugins run on, for American Truck Simulator and Euro Truck Simulator 2.
+          {t('The layer that TSPE plugins run on, for American Truck Simulator and Euro Truck Simulator 2.')}
         </p>
         <p className="mx-auto mt-2 max-w-xl text-sm text-muted-foreground">
-          On its own it changes nothing in the game. Install it when a plugin asks for it.
+          {t('On its own it changes nothing in the game. Install it when a plugin asks for it.')}
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
           <DownloadButton href={link(DOWNLOAD_PATH)} variant="primary">
-            Download TSPE
+            {t('Download TSPE')}
           </DownloadButton>
           <DownloadButton href={link(SDK_PATH)} variant="accent">
-            Download the SDK
+            {t('Download the SDK')}
           </DownloadButton>
         </div>
         <p className="mt-3 text-xs text-muted-foreground">
-          {DOWNLOAD_OPEN ? `Version ${TSPE_VERSION}` : 'The downloads open with TSPE 1.0'} · Windows, 64-bit ·
-          DirectX 11 · Free
+          {DOWNLOAD_OPEN ? t('Version {version}').replace('{version}', TSPE_VERSION) : t('The downloads open with TSPE 1.0')}{' '}
+          · {t('Windows, 64-bit')} · DirectX 11 · {t('Free')}
         </p>
         <p className="mt-4 text-sm">
           <a href={INSTALL} className="font-medium text-(--rdx-highlighting) hover:underline">
-            Installation guide →
+            {t('Installation guide')} →
           </a>
         </p>
       </section>
@@ -248,27 +272,31 @@ export default function Home({ basePath, docsHref }: RdxHomepageProps) {
       {/* Who it is for */}
       <section aria-labelledby="audience" className="px-4 py-10">
         <h2 id="audience" className="sr-only">
-          Who TSPE is for
+          {t('Who TSPE is for')}
         </h2>
         <div className="mx-auto grid max-w-4xl gap-4 md:grid-cols-2">
           <Audience
             icon={ICONS.player}
-            title="Playing with TSPE plugins"
-            text="Install TSPE once, then each plugin as its page says. TSPE never changes your game files, saves or profiles."
+            title={t('Playing with TSPE plugins')}
+            text={t(
+              'Install TSPE once, then each plugin as its page says. TSPE never changes your game files, saves or profiles.',
+            )}
             links={[
-              ['Install TSPE', INSTALL],
-              ['The console and the log', link('/docs/players/console-and-log')],
-              ['Uninstall', link('/docs/players/uninstall')],
+              [t('Install TSPE'), INSTALL],
+              [t('The console and the log'), doc('/players/console-and-log')],
+              [t('Uninstall'), doc('/players/uninstall')],
             ]}
           />
           <Audience
             icon={ICONS.code}
-            title="Making TSPE plugins"
-            text="A plugin is a 64-bit DLL. The SDK has the headers, two example plugins and the build files, under the MIT license."
+            title={t('Making TSPE plugins')}
+            text={t(
+              'A plugin is a 64-bit DLL. The SDK has the headers, two example plugins and the build files, under the MIT license.',
+            )}
             links={[
-              ['Your first plugin', link('/docs/plugin-authors/first-plugin')],
-              ['A plugin with a window', link('/docs/plugin-authors/plugin-with-ui')],
-              ['API reference', link('/docs/api-reference/entry-points')],
+              [t('Your first plugin'), doc('/plugin-authors/first-plugin')],
+              [t('A plugin with a window'), doc('/plugin-authors/plugin-with-ui')],
+              [t('API reference'), doc('/api-reference/entry-points')],
             ]}
           />
         </div>
@@ -277,10 +305,10 @@ export default function Home({ basePath, docsHref }: RdxHomepageProps) {
       {/* Install in three steps */}
       <section aria-labelledby="steps" className="px-4 py-12">
         <h2 id="steps" className="text-center text-2xl font-semibold sm:text-3xl">
-          Installed in three steps.
+          {t('Installed in three steps.')}
         </h2>
         <ol className="mx-auto mt-10 grid max-w-5xl gap-4 md:grid-cols-3">
-          {STEPS.map(([title, text], i) => (
+          {steps.map(([title, text], i) => (
             <li key={title} className="rounded-xl border bg-card p-5 sm:p-6">
               <span className="ts-on-accent grid size-9 place-items-center rounded-full bg-(--rdx-highlighting) text-sm font-bold">
                 {i + 1}
@@ -292,7 +320,7 @@ export default function Home({ basePath, docsHref }: RdxHomepageProps) {
         </ol>
         <p className="mt-6 text-center text-sm">
           <a href={INSTALL} className="font-medium text-(--rdx-highlighting) hover:underline">
-            Full installation guide →
+            {t('Full installation guide')} →
           </a>
         </p>
       </section>
@@ -300,14 +328,15 @@ export default function Home({ basePath, docsHref }: RdxHomepageProps) {
       {/* What plugins get */}
       <section aria-labelledby="features" className="px-4 py-12">
         <h2 id="features" className="text-center text-2xl font-semibold sm:text-3xl">
-          What TSPE gives every plugin.
+          {t('What TSPE gives every plugin.')}
         </h2>
         <p className="mx-auto mt-3 max-w-2xl text-center text-muted-foreground">
-          Plugins never change the game themselves: they ask TSPE, and TSPE removes everything a plugin asked for when it
-          unloads. That is what keeps one plugin from breaking another.
+          {t(
+            'Plugins never change the game themselves: they ask TSPE, and TSPE removes everything a plugin asked for when it unloads. That is what keeps one plugin from breaking another.',
+          )}
         </p>
         <div className="mx-auto mt-10 grid max-w-6xl gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {FEATURES.map(([icon, title, text]) => (
+          {features.map(([icon, title, text]) => (
             <article key={title} className="flex gap-3 rounded-xl border bg-card p-5 sm:p-6">
               {icon}
               <div className="min-w-0">
@@ -324,13 +353,14 @@ export default function Home({ basePath, docsHref }: RdxHomepageProps) {
           <div>
             <p className="text-sm font-medium">TSPE</p>
             <p className="max-w-md text-xs text-muted-foreground">
-              Unofficial community project, not affiliated with, endorsed by or supported by SCS Software. Euro Truck
-              Simulator 2, American Truck Simulator and SCS Software are trademarks of their respective owners.
+              {t(
+                'Unofficial community project, not affiliated with, endorsed by or supported by SCS Software. Euro Truck Simulator 2, American Truck Simulator and SCS Software are trademarks of their respective owners.',
+              )}
             </p>
           </div>
-          <nav aria-label="Footer" className="flex items-center gap-5 text-sm">
+          <nav aria-label={t('Footer')} className="flex items-center gap-5 text-sm">
             <a href={DOCS} className="hover:text-(--rdx-highlighting)">
-              Docs
+              {t('Docs')}
             </a>
           </nav>
         </div>

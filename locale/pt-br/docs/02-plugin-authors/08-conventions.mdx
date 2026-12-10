@@ -1,0 +1,145 @@
+---
+title: Convenções
+description: O ID do plugin, para onde vão os arquivos e os dados de um plugin, log, comandos de console e o que distribuir.
+order: 8
+---
+
+## O ID do plugin
+
+O ID dá nome a tudo o que pertence ao seu plugin: a DLL, as pastas, o log e os
+comandos de console.
+
+- De 1 a 63 caracteres: letras, dígitos, `_`, `-` e `.`. Comparado sem
+  diferenciar maiúsculas de minúsculas.
+- O nome do arquivo da DLL é o ID: `<id>.dll`.
+- **Reservados:** `tspe`, qualquer coisa que comece com `tspe_`, `clear`, e
+  qualquer nome que o console do jogo já tem (os comandos e as configurações
+  dele, como `warp`). Um plugin com um ID desses é recusado, porque os comandos
+  de console dele seriam digitados `<id> ...`, e o console já entrega isso ao
+  jogo.
+- Dois plugins com o mesmo ID: nenhum dos dois carrega até um ser removido.
+
+> [!WARNING] Uma atualização do jogo pode tomar o seu ID
+> O TSPE confere o ID com o console do jogo que está rodando, não com uma lista
+> fixa. Se uma versão futura do jogo acrescentar um comando ou uma configuração
+> com o ID do seu plugin, o TSPE recusa o plugin nessa versão, e a única
+> solução é lançar uma nova versão com outro ID. Um ID marcante, como
+> `nightfog`, tem muito menos chance de ser tomado do que uma palavra comum como
+> `weather`, `camera` ou `traffic`.
+
+### Escolhendo um ID
+
+O jogador vê o seu ID mais do que qualquer outro nome: é a pasta que ele
+instala, a pasta que ele abre para achar o seu log e a primeira palavra de todo
+comando que ele digita (`<id> <command>`). Então:
+
+- **Mantenha curto, em minúsculas e fácil de digitar.** `nightfog` é mais rápido
+  de digitar no console do que `Night_Fog-v2.Beta`. O console não diferencia
+  maiúsculas de minúsculas, mas os nomes das suas pastas mostram o ID como você
+  escreveu.
+- **Deixe "plugin" de fora.** Tudo o que o TSPE carrega é um plugin, então a
+  palavra não acrescenta nada: `nightfog`, não `NightFogPlugin`.
+- **Faça com que seja difícil coincidir** com o ID de outro plugin.
+- **Mantenha o ID por toda a vida do plugin.** Mudar o ID move os dados do
+  jogador para uma pasta nova.
+
+Isto são recomendações; o TSPE só impõe as regras acima.
+
+## Onde cada coisa fica
+
+| O quê | Onde | Peça com |
+| :--- | :--- | :--- |
+| O plugin | `<game>\bin\win_x64\tspe\<id>\<id>.dll` | |
+| Os arquivos que você distribui com ele | A mesma pasta, `<game>\bin\win_x64\tspe\<id>\` | `core->install_dir()` (só leitura) |
+| Os dados que o plugin grava | `Documents\<game>\.tspe\<id>\` | `core->data_dir()` |
+| O log do plugin | `Documents\<game>\.tspe\<id>\<id>.log` | `core->log()` |
+| Dados por perfil do jogador | `Documents\<game>\.tspe\<id>\profiles\<profile folder>\` | `tspe_profile.data_dir` |
+
+- A sua pasta é só sua: a sua DLL, DLLs auxiliares, fontes, configuração e
+  assets vão todos para lá, com os nomes que você quiser. `tspe\tspe\` é do
+  próprio TSPE.
+
+```folder title="bin\win_x64\tspe"
+tspe/
+  tspe/
+    tspe_ui.dll
+  myplugin/
+    myplugin.dll
+    helper.dll
+    fonts/
+      title.ttf
+    icons.png
+  otherplugin/
+    otherplugin.dll
+```
+
+- **As DLLs auxiliares** que o seu plugin importa são encontradas na sua pasta
+  enquanto ele carrega, então dois plugins podem distribuir versões diferentes
+  da mesma DLL auxiliar. Uma DLL que você mesmo carrega depois (`LoadLibrary`,
+  delay-load) não é: monte o caminho completo dela a partir de
+  [`install_dir`](../03-api-reference/02-core.mdx#install_dir).
+
+- Veja em [Salvando configurações e dados](./04-saving-data.mdx) o que vai para
+  o `data_dir` e como gravar.
+- Trate a pasta de instalação como só leitura. As configurações e tudo o que o
+  plugin grava vão para o `data_dir`, que é criado no primeiro uso.
+- **Nunca grave nas pastas do jogo nem nos perfis do jogador.** A interface de
+  perfil dá as pastas de perfil do jogo para você poder ler; ela nunca dá
+  permissão para gravar lá.
+
+## Threads
+
+Todo callback roda na thread principal do jogo. Se você inicia uma thread,
+pare e aguarde (join) ela em `tspe_plugin_unload`: depois dessa chamada a DLL é
+liberada, e uma thread ainda rodando derrubaria o jogo.
+
+Chame o TSPE só pela thread principal: em `tspe_plugin_load`,
+`tspe_plugin_unload` ou num callback. A única exceção é `core->log`, que
+funciona de qualquer thread. Uma função chamada de outra thread recusa e avisa
+no seu log.
+
+## Log
+
+- `core->log()` escreve no seu próprio arquivo de log. Use à vontade: é o que
+  você e os seus jogadores leem quando algo dá errado. Funciona de qualquer
+  thread.
+- `console->print()` escreve no console do jogo, com o prefixo `[<id>]`. Deixe
+  para o que o jogador deve ver. `TSPE_LOG_DEBUG` nunca chega ao console, só ao
+  seu log.
+
+## Comandos de console
+
+O jogador digita `<id> <command> [arguments]`. Dê a cada comando uma linha de
+`help` curta, com os argumentos: o TSPE mostra essa linha para `<id>` e
+`<id> <command> --help`, e responde a esses dois sozinho.
+
+## Quando o jogo fecha
+
+`tspe_plugin_unload` também é chamada quando o jogo fecha. Nesse caso,
+`core->game_exiting()` retorna `1`: salve o que precisar e pule a limpeza da
+GPU.
+
+## Arquivos que você distribui
+
+- **Distribua só os seus próprios arquivos.** Nunca inclua `winmm.dll`,
+  `tspe.dll` nem `tspe_ui.dll`: uma cópia mais antiga substituiria o TSPE do
+  jogador e pode impedir outros plugins de carregar. Os termos do TSPE não
+  permitem redistribuir ele.
+- **Aponte para a página oficial** no lugar:
+  [tspe.duhnunes.dev](https://tspe.duhnunes.dev).
+- **Conferir as licenças do que você distribui é com você.** Uma fonte ou
+  imagem que você distribui com o seu plugin precisa permitir isso.
+
+Uma linha de requisito para a página do seu plugin:
+
+```md
+Requer o TSPE 1.0 ou mais novo: https://tspe.duhnunes.dev
+```
+
+Escreva o `min_tspe_version` do seu plugin. Veja [Versões](./09-versions.mdx).
+
+## A licença do SDK
+
+O SDK (headers, exemplos, arquivos de build) está sob a licença MIT: use em
+plugins abertos ou fechados. O seu plugin é seu. O próprio TSPE não faz parte do
+SDK e tem os termos dele.
