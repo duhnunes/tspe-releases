@@ -42,9 +42,9 @@ F1 to F24 and the other keys may stand alone.
 
 | Combination | Result |
 | :--- | :--- |
-| `'M'` with `TSPE_KEY_CTRL \| TSPE_KEY_SHIFT` | Registered |
-| `'M'` with `TSPE_KEY_ALT` | Registered |
-| `'M'` alone, or with `TSPE_KEY_SHIFT` | `0` |
+| `'P'` with `TSPE_KEY_CTRL \| TSPE_KEY_SHIFT` | Registered |
+| `'P'` with `TSPE_KEY_ALT` | Registered |
+| `'P'` alone, or with `TSPE_KEY_SHIFT` | `0` |
 | `VK_F7` alone | Registered |
 
 When a hotkey is refused, TSPE shows the player a short message at the top of
@@ -67,9 +67,9 @@ Hotkeys fire also while a plugin [captures the keyboard](#capture).
 ```cpp
 static void on_toggle(const tspe_hotkey_event*, void*) { show = !show; }
 
-// in tspe_plugin_load: Ctrl+Shift+M
-if (!input->add_hotkey(self, 'M', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_toggle, nullptr))
-    core->log(self, TSPE_LOG_WARNING, "Ctrl+Shift+M is not available");
+// in tspe_plugin_load: Ctrl+Shift+P
+if (!input->add_hotkey(self, 'P', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_toggle, nullptr))
+    core->log(self, TSPE_LOG_WARNING, "Ctrl+Shift+P is not available");
 ```
 
 The same callback can serve several keys: tell them apart by `event->vk`.
@@ -126,7 +126,7 @@ old hotkey stays, and your settings screen says why:
 
 ```cpp title="A hotkey picker"
 static tspe_handle hotkey, paused;
-static uint32_t hotkey_vk = 'M', hotkey_modifiers = TSPE_KEY_CTRL | TSPE_KEY_SHIFT;
+static uint32_t hotkey_vk = 'P', hotkey_modifiers = TSPE_KEY_CTRL | TSPE_KEY_SHIFT;
 static char hotkey_note[128];  // shown under the field
 
 // The field is clicked: wait for a key. Read it each frame with GetAsyncKeyState; Esc cancels.

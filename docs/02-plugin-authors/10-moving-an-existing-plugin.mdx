@@ -335,7 +335,7 @@ The hotkey and the frozen cursor while dragging are TSPE's too:
 ```diff title="plugin.cpp"
 -poll_hotkey();  // GetAsyncKeyState every frame
 +static void on_toggle(const tspe_hotkey_event*, void*) { set_visible(!visible); }
-+static tspe_ui_hotkey toggle = {sizeof(tspe_ui_hotkey), 'M', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_toggle, nullptr};
++static tspe_ui_hotkey toggle = {sizeof(tspe_ui_hotkey), 'P', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_toggle, nullptr};
 +// in tspe_plugin_load, with the key from your settings:
 +toggle.vk = settings.toggle_vk;
 +toggle.modifiers = settings.toggle_modifiers;

@@ -16,7 +16,11 @@ in the game's own ImGui, next to its console. They get the game's cursor, the
 game's look and the game's scaling. TSPE has no look of its own: styling is up
 to each plugin.
 
-The SDK's `examples/hello_ui` is the complete version of this page.
+This page continues [your first plugin](./02-first-plugin.mdx). The same
+`myplugin` keeps its console command and gets a window, opened with
+:kbd[Ctrl + Shift + P], that shows the player's profile and the game's language
+and regional settings. The SDK's `examples/hello_ui` is another complete
+example.
 
 ## Build setup
 
@@ -54,19 +58,140 @@ file:
 Include `tspe/tspe_ui.h`. It includes `tspe.h` and `imgui.h` with the right
 settings.
 
-## A window
+## The complete plugin
 
-::::steps
+Replace `myplugin.cpp` with this version:
 
-### Ask for the interfaces
-
-```cpp
+```cpp title="myplugin.cpp" lineNumbers
+// My first TSPE plugin, part 2: the console command "myplugin hello [name]",
+// and a window, opened with Ctrl+Shift+P, that shows the player's profile and
+// the game's language and regional settings.
+#include <cstdio>
 #include "tspe/tspe_ui.h"
 
 static const tspe_core_v1* core;
+static const tspe_console_v1* console;
 static const tspe_input_v1* input;
+static const tspe_profile_v1* profiles;
 static const tspe_ui_v1* ui;
 static tspe_plugin* self;
+static int greetings;
+
+// ---- What the window shows ----
+
+struct Setting {
+    const char* name;   // the game's console variable
+    const char* about;  // what the window calls it
+    char value[64];     // its text, as the game console shows it
+};
+static Setting settings[] = {
+    {"g_lang", "Language"},
+    {"g_mph", "Speed and distance"},
+    {"g_pounds", "Weight"},
+    {"g_fahrenheit", "Temperature"},
+    {"g_currency", "Currency"},
+    {"g_clock_24", "Clock"},
+};
+
+static char profile_name[128];
+static const char* profile_kind = "";
+
+static const char* kind_text(int kind) {
+    switch (kind) {
+    case TSPE_PROFILE_LOCAL: return "local";
+    case TSPE_PROFILE_STEAM_CLOUD: return "Steam Cloud";
+    default: return "other";
+    }
+}
+
+// Reads everything the window shows. The settings can change at any time and
+// there is no event for it, so this runs at load, on a new profile, and each
+// time the window opens.
+static void refresh() {
+    tspe_profile p = {sizeof(tspe_profile)};
+    if (profiles && profiles->current(self, &p)) {
+        snprintf(profile_name, sizeof(profile_name), "%s", p.name);
+        profile_kind = kind_text(p.kind);
+    } else {
+        snprintf(profile_name, sizeof(profile_name), "(none yet)");
+        profile_kind = "";
+    }
+    for (Setting& s : settings) {
+        // get_variable returns the size the value needs: 0 means no such
+        // setting (or no console), more than the buffer means it was cut.
+        int n = console ? console->get_variable(self, s.name, s.value, sizeof(s.value)) : 0;
+        if (n <= 0 || n > (int)sizeof(s.value)) snprintf(s.value, sizeof(s.value), "-");
+    }
+}
+
+static void on_profile(const tspe_profile*, void*) { refresh(); }
+
+// ---- The window ----
+
+static bool open;
+static tspe_handle capture;
+
+static void set_open(bool value) {
+    if (value == open) return;
+    open = value;
+    if (open) {
+        refresh();
+        capture = input->capture(self, TSPE_CAPTURE_MOUSE | TSPE_CAPTURE_KEYBOARD);
+    } else if (capture) {
+        core->unregister(self, capture);
+        capture = 0;
+    }
+}
+
+static void on_hotkey(const tspe_hotkey_event*, void*) { set_open(!open); }
+static tspe_ui_hotkey hotkey = {sizeof(tspe_ui_hotkey), 'P', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_hotkey, nullptr};
+
+static void draw(const tspe_frame*, void*) {
+    if (!open) return;
+    bool keep = true;
+    ImGui::SetNextWindowSize(ImVec2(360, 0), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("My plugin", &keep)) {
+        ImGui::SeparatorText("Profile");
+        ImGui::Text("Name: %s", profile_name);
+        if (*profile_kind) ImGui::Text("Kind: %s", profile_kind);
+
+        ImGui::SeparatorText("Game settings");
+        if (ImGui::BeginTable("settings", 2)) {
+            for (const Setting& s : settings) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(s.about);
+                ImGui::TableNextColumn();
+                ImGui::Text("%s = %s", s.name, s.value);
+            }
+            ImGui::EndTable();
+        }
+        if (ImGui::Button("Refresh")) refresh();
+    }
+    ImGui::End();
+    if (!keep) set_open(false);
+}
+
+// ---- The console command, from part 1 ----
+
+static void cmd_hello(const tspe_command_event* event, void*) {
+    char line[256];
+    snprintf(line, sizeof(line), "hello, %s! (%d so far)", *event->args ? event->args : "driver", ++greetings);
+    console->print(self, TSPE_LOG_INFO, line);
+}
+
+// ---- Entry points ----
+
+static const tspe_plugin_info info = {
+    sizeof(tspe_plugin_info),
+    "myplugin",
+    "My first plugin",
+    TSPE_MAKE_VERSION(2, 0, 0),
+    TSPE_VERSION,
+    0,
+};
+
+TSPE_PLUGIN_EXPORT const tspe_plugin_info* tspe_plugin_query(void) { return &info; }
 
 TSPE_PLUGIN_EXPORT int tspe_plugin_load(const tspe_host* host) {
     self = host->self;
@@ -75,84 +200,98 @@ TSPE_PLUGIN_EXPORT int tspe_plugin_load(const tspe_host* host) {
     ui = (const tspe_ui_v1*)host->get_interface(TSPE_UI_INTERFACE, TSPE_UI_INTERFACE_V1);
     if (!core || !input || !ui) return 1;
     if (ui->imgui_version_num != TSPE_UI_IMGUI_VERSION_NUM) return 2;  // built against another ImGui
-    // ...
+
+    // Optional: the window shows "-" for what they cannot give.
+    console = (const tspe_console_v1*)host->get_interface(TSPE_CONSOLE_INTERFACE, TSPE_CONSOLE_INTERFACE_V1);
+    profiles = (const tspe_profile_v1*)host->get_interface(TSPE_PROFILE_INTERFACE, TSPE_PROFILE_INTERFACE_V1);
+
+    if (console) console->add_command(self, "hello", "[name]  say hello", cmd_hello, nullptr);
+    if (profiles) profiles->on_profile(self, on_profile, nullptr);
+    refresh();
+
+    ui->on_draw(self, draw, nullptr);
+    if (!ui->hotkey_set(self, &hotkey))
+        core->log(self, TSPE_LOG_WARNING, "Ctrl+Shift+P is not available");
+
+    core->log(self, TSPE_LOG_INFO, "myplugin loaded");
     return 0;
 }
+
+TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void) {
+    // TSPE removes the command, the draw callback, the hotkey and the capture.
+    core->log(self, TSPE_LOG_INFO, "myplugin unloading");
+}
 ```
+
+Build it and copy `myplugin.dll` as in [part 1](./02-first-plugin.mdx#your-own-plugin).
+If the game is running, TSPE loads the new version by itself. Press
+:kbd[Ctrl + Shift + P]: the window shows the profile's name and kind, and each
+setting with the text the game console shows for it. Close it with its **×**.
+
+## How it works
+
+::::steps
+
+### Ask for the interfaces
+
+`core`, `input` and `ui` are required: without them the plugin returns `1` and
+TSPE refuses it. A UI plugin also checks `imgui_version_num`: a plugin built
+against another ImGui than the game's would crash, so it refuses to load
+instead.
+
+`console` and `profile` are optional. When one is missing, the plugin still
+starts and the window shows `-` for what it cannot read.
+
+### Read the profile and the settings
+
+`refresh()` reads everything the window shows:
+
+- [`profiles->current`](../03-api-reference/05-profile.mdx#current) gives the
+  profile set now, or `0` before the player picks one.
+- [`console->get_variable`](../03-api-reference/04-console.mdx#get_variable)
+  reads a game setting as text: `g_lang` for the language, and the regional
+  settings described in [Language and units](./06-language-and-units.mdx).
+
+The settings change while the game runs, and there is no event for it, so the
+plugin reads them again when it loads, when the game sets a profile
+([`on_profile`](../03-api-reference/05-profile.mdx#on_profile)), each time the
+window opens, and on **Refresh**.
 
 ### Draw in on_draw
 
 TSPE calls your draw callback every frame, between `ImGui::NewFrame` and
 `ImGui::Render`, on the main thread. Call `ImGui::Begin` and `ImGui::End`
-inside it, as in any ImGui program.
-
-```cpp
-static bool open;
-
-static void draw(const tspe_frame* frame, void*) {
-    if (!open) return;
-    bool keep = true;
-    if (ImGui::Begin("My plugin", &keep)) {
-        ImGui::TextUnformatted("Hello from my plugin");
-    }
-    ImGui::End();
-    if (!keep) set_open(false);
-}
-
-// in tspe_plugin_load:
-ui->on_draw(self, draw, nullptr);
-```
+inside it, as in any ImGui program. `draw()` returns at once while the window
+is closed.
 
 ### Open it with a hotkey
 
 A hotkey fires once per press, only when exactly those modifiers are held. The
 key is hidden from the game.
 
-Keep the key in a `tspe_ui_hotkey`, so the player can change it later (see
-[Let the player pick the key](#let-the-player-pick-the-key)), and register it
-with `hotkey_set`:
-
-```cpp
-static void on_hotkey(const tspe_hotkey_event*, void*) { set_open(!open); }
-static tspe_ui_hotkey hotkey = {sizeof(tspe_ui_hotkey), 'M', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_hotkey, nullptr};
-
-// in tspe_plugin_load:
-if (!ui->hotkey_set(self, &hotkey))
-    core->log(self, TSPE_LOG_WARNING, "Ctrl+Shift+M is not available");
-```
+The plugin keeps the key in a `tspe_ui_hotkey`, so the player can change it
+later (see [Let the player pick the key](#let-the-player-pick-the-key)), and
+registers it with `hotkey_set`.
 
 `hotkey_set` returns `0` when another plugin already has that combination, and
 for a key that types text (a letter, a digit, Space, the arrows...) without
-Ctrl or Alt. Shift alone is not enough: Shift+M types a capital M. F-keys may
+Ctrl or Alt. Shift alone is not enough: Shift+P types a capital P. F-keys may
 stand alone. TSPE tells the player why, on screen. The full list is in
 [`add_hotkey`](../03-api-reference/03-input.mdx#add_hotkey).
 
 ### Take the mouse and keyboard while it is open
 
-While a capture is active, the game sees none of that input, and the game
-feeds its ImGui the mouse and keys, as it does while its console is open.
-
-```cpp
-static tspe_handle capture;
-
-static void set_open(bool value) {
-    if (value == open) return;
-    open = value;
-    if (open) {
-        capture = input->capture(self, TSPE_CAPTURE_MOUSE | TSPE_CAPTURE_KEYBOARD);
-    } else if (capture) {
-        core->unregister(self, capture);
-        capture = 0;
-    }
-}
-```
+`set_open()` asks for a capture when the window opens and removes it when it
+closes. While a capture is active, the game sees none of that input, and the
+game feeds its ImGui the mouse and keys, as it does while its console is open.
 
 Captures stack: the newest one owns the input. `owns_capture` tells whether it
 is yours.
 
 ::::
 
-When the plugin unloads, TSPE removes its draw callback, hotkey and capture.
+When the plugin unloads, TSPE removes its command, draw callback, hotkey and
+capture.
 
 ## Let the player pick the key
 
@@ -169,7 +308,7 @@ if (ui->hotkey_field(self, "Open this window", &hotkey, &opt) == TSPE_UI_HOTKEY_
     save_settings();
 }
 
-// in tspe_plugin_load, before hotkey_set (your defaults: 'M', Ctrl+Shift):
+// in tspe_plugin_load, before hotkey_set (your defaults: 'P', Ctrl+Shift):
 load_settings();
 hotkey.vk = settings.hotkey_vk;
 hotkey.modifiers = settings.hotkey_modifiers;

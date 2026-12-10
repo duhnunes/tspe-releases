@@ -180,14 +180,14 @@ the first five fields. TSPE writes the rest:
 
 ```cpp
 static void on_toggle(const tspe_hotkey_event*, void*) { set_open(!open); }
-static tspe_ui_hotkey toggle = {sizeof(tspe_ui_hotkey), 'M', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_toggle, nullptr};
+static tspe_ui_hotkey toggle = {sizeof(tspe_ui_hotkey), 'P', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_toggle, nullptr};
 
 // in tspe_plugin_load, after reading your settings:
 toggle.vk = settings.toggle_vk;
 toggle.modifiers = settings.toggle_modifiers;
 if (!ui->hotkey_set(self, &toggle)) {
-    core->log(self, TSPE_LOG_WARNING, "the saved hotkey was refused; using Ctrl+Shift+M");
-    toggle.vk = 'M';
+    core->log(self, TSPE_LOG_WARNING, "the saved hotkey was refused; using Ctrl+Shift+P");
+    toggle.vk = 'P';
     toggle.modifiers = TSPE_KEY_CTRL | TSPE_KEY_SHIFT;
     ui->hotkey_set(self, &toggle);  // may be refused too: the player picks another in the field
 }
@@ -266,7 +266,7 @@ line only while there is a refusal. A zero or null field keeps its default.
 | `message_font` | Null: the current font. Else the font of the message under the field, such as a smaller one from [`font`](#font). Set it each frame: do not keep the pointer. |
 | `flags` | `0`. `TSPE_UI_HOTKEY_KEEP_MESSAGE_LINE`: the message line is always there, empty without a refusal. |
 
-In `taken` and `types_text`, `{key}` becomes the key, as in "Ctrl+Shift+M", and
+In `taken` and `types_text`, `{key}` becomes the key, as in "Ctrl+Shift+P", and
 `{plugin}` the other plugin's ID. Texts are UTF-8.
 
 ```cpp
@@ -322,7 +322,7 @@ It returns `state->result`: `TSPE_UI_HOTKEY_UNCHANGED`, `_CHANGED` or
 | `struct_size` | `sizeof(tspe_ui_hotkey_state)`. |
 | `waiting` | `1` while it waits for the player's key. |
 | `result` | What happened in this call. |
-| `key_text` | The key as the player knows it ("Ctrl+Shift+M"), or your `none` text for no key. |
+| `key_text` | The key as the player knows it ("Ctrl+Shift+P"), or your `none` text for no key. |
 | `waiting_text` | Your `waiting` text, to show while it waits. |
 | `message` | Why the last key the player picked was refused, from your texts; empty when there is none. |
 
