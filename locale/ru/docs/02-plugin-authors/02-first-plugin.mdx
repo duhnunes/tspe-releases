@@ -1,0 +1,292 @@
+---
+title: Твой первый плагин
+description: Собери примеры из SDK, а затем свой плагин, который добавляет консольную команду.
+order: 2
+related:
+  - ./03-plugin-with-ui.mdx
+  - ./04-saving-data.mdx
+  - ./07-debugging.mdx
+---
+
+## Что тебе нужно
+
+- **[Visual Studio 2022](https://visualstudio.microsoft.com/downloads/)**
+  (выпуск Community бесплатный) или **Build Tools for Visual Studio 2022** с той
+  же страницы, с рабочей нагрузкой **Desktop development with C++**
+  (Разработка классических приложений на C++). Она устанавливает компилятор.
+- **[CMake](https://cmake.org/) 3.24 или новее** и
+  **[Ninja](https://ninja-build.org/)** — инструменты сборки, которые используют
+  команды ниже. В установщике Visual Studio есть оба: в рабочей нагрузке
+  **Desktop development with C++** проверь, что в списке справа отмечено
+  **C++ CMake tools for Windows**. Это рекомендуемая, а не обязательная часть
+  нагрузки, так что отметь её перед установкой.
+- **SDK TSPE**, по кнопке **Download the SDK** на
+  [сайте TSPE](https://tspe.duhnunes.dev). Распакуй его в `C:\TSPE-SDK`: файл
+  сборки ниже по умолчанию ищет его там.
+- **Установленный TSPE** в игре. См. [Установка](../01-players/02-installation.mdx).
+
+Впервые с плагинами TSPE? Сначала прочитай [Обзор](./01-overview.mdx): как
+TSPE загружает плагин и правила, благодаря которым перезагрузка безопасна.
+
+SDK содержит:
+
+```folder title="C:\TSPE-SDK"
+TSPE-SDK/
+  include/
+    tspe/
+      tspe.h
+      tspe_ui.h
+      tspe_game_imconfig.h
+  imgui/
+  lib/
+    tspe_ui.lib
+  examples/
+    hello_plugin/
+    hello_ui/
+  CMakeLists.txt
+  README.md
+  LICENSE.txt
+```
+
+| Файл | Что это |
+| :--- | :--- |
+| `include/tspe/tspe.h` | API плагинов: точки входа, лог, рендеринг, input, консоль, профиль. Его комментарии тоже служат справочником. |
+| `include/tspe/tspe_ui.h` | API интерфейса: окна Dear ImGui в интерфейсе игры, шрифты. |
+| `include/tspe/tspe_game_imconfig.h` | Конфигурация ImGui игры. С ней собирается каждый плагин с интерфейсом. |
+| `imgui/` | Заголовки Dear ImGui 1.91.9b, той версии, которую использует игра (MIT). |
+| `lib/tspe_ui.lib` | Библиотека импорта для `tspe_ui.dll`: плагины с интерфейсом линкуют её. |
+| `examples/hello_plugin` | Плагин без интерфейса: лог, рисование, консольные команды, профиль, настройки игры. |
+| `examples/hello_ui` | Плагин с окном, горячей клавишей, перехватом мыши и клавиатуры, шрифтами. |
+| `CMakeLists.txt` | Собирает оба примера, с `tspe_plugin()` и `tspe_ui_plugin()`, которые можно скопировать в твой проект. |
+
+## Сборка примеров
+
+::::steps
+
+### Открой x64 Native Tools Command Prompt
+
+В меню «Пуск»: **x64 Native Tools Command Prompt for VS 2022**. Он добавляет в
+путь компилятор, CMake и Ninja. Проверь, что оба инструмента сборки на месте:
+
+```bat
+cmake --version
+ninja --version
+```
+
+Если какой-то не найден, открой Visual Studio Installer, выбери **Modify**
+(Изменить) и отметь **C++ CMake tools for Windows**.
+
+### Собери
+
+В папке SDK:
+
+```bat
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+Ты получишь `build\bin\hello.dll` и `build\bin\hello_ui.dll`.
+
+### Установи и попробуй
+
+Каждая идёт в свою папку, названную по её ID, в `bin\win_x64\tspe\` игры:
+`tspe\hello\hello.dll` и `tspe\hello_ui\hello_ui.dll`. Запусти игру и открой
+консоль:
+
+- `tspe list` показывает загруженные плагины.
+- `hello say hi` отвечает из плагина hello.
+- `hello run tspe list` выполняет строку консоли через API и показывает, что
+  ответил TSPE.
+- :kbd[Ctrl + Shift + H] открывает окно hello_ui.
+
+::::
+
+## Твой собственный плагин
+
+Этот плагин добавляет консольную команду, `myplugin hello [name]`, и пишет в
+свой лог.
+
+::::steps
+
+### Выбери ID
+
+Буквы, цифры, `_`, `-` и `.`, до 63 символов. Имя файла DLL должно быть ID:
+`myplugin.dll`. Какие ID использовать нельзя, см. в
+[Соглашениях](./08-conventions.mdx#id-плагина).
+
+### Напиши плагин
+
+```cpp title="myplugin.cpp"
+// My first TSPE plugin: adds the console command "myplugin hello [name]".
+#include <cstdio>
+#include "tspe/tspe.h"
+
+static const tspe_core_v1* core;
+static const tspe_console_v1* console;
+static tspe_plugin* self;
+static int greetings;
+
+// "myplugin hello [name]": answers in the game console.
+static void cmd_hello(const tspe_command_event* event, void*) {
+    char line[256];
+    snprintf(line, sizeof(line), "hello, %s! (%d so far)", *event->args ? event->args : "driver", ++greetings);
+    console->print(self, TSPE_LOG_INFO, line);
+}
+
+static const tspe_plugin_info info = {
+    sizeof(tspe_plugin_info),       // struct_size
+    "myplugin",                     // id: the DLL must be named myplugin.dll
+    "My first plugin",              // name
+    TSPE_MAKE_VERSION(1, 0, 0),  // the plugin's own version
+    TSPE_VERSION,                // min_tspe_version: the TSPE these headers describe
+    0,                           // priority
+};
+
+TSPE_PLUGIN_EXPORT const tspe_plugin_info* tspe_plugin_query(void) { return &info; }
+
+TSPE_PLUGIN_EXPORT int tspe_plugin_load(const tspe_host* host) {
+    self = host->self;
+    core = (const tspe_core_v1*)host->get_interface(TSPE_CORE_INTERFACE, TSPE_CORE_INTERFACE_V1);
+    if (!core) return 1;  // not 0: TSPE does not load the plugin
+    console = (const tspe_console_v1*)host->get_interface(TSPE_CONSOLE_INTERFACE, TSPE_CONSOLE_INTERFACE_V1);
+    if (console) console->add_command(self, "hello", "[name]  say hello", cmd_hello, nullptr);
+    core->log(self, TSPE_LOG_INFO, "myplugin loaded");
+    return 0;
+}
+
+TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void) {
+    // The console command is removed by TSPE. Free here only what the plugin made itself.
+    core->log(self, TSPE_LOG_INFO, "myplugin unloading");
+}
+```
+
+Что делает каждая часть:
+
+- **`tspe_plugin_query`** сообщает TSPE, кто такой плагин: его ID, имя и
+  версию, и самый старый TSPE, на котором он работает. TSPE читает её перед
+  загрузкой плагина и может читать её без загрузки, поэтому она только
+  возвращает `info`.
+- **`tspe_plugin_load`** запускает плагин. `host->self` — дескриптор плагина,
+  передаваемый в каждом вызове. `get_interface` получает у TSPE группу
+  функций: `core` для лога, `console` для команд. Возврат `0` значит, что
+  плагин запустился; при любом другом значении TSPE показывает его в
+  `tspe list` как `refused`.
+- **`cmd_hello`** выполняется каждый раз, когда игрок вводит `myplugin hello`.
+  `event->args` — то, что введено после (`""`, если ничего), а
+  `console->print` отвечает в консоли, с `[myplugin]` в начале.
+- **`tspe_plugin_unload`** выполняется перед тем, как TSPE выгрузит плагин:
+  когда ты его перезагружаешь, удаляешь или закрываешь игру. TSPE убирает
+  команду сам; здесь освобождай только то, что плагин создал сам.
+- **`greetings`** считает приветствия. После перезагрузки счётчик снова
+  начинается с `0`, потому что перезагрузка загружает свежую копию DLL.
+
+Интерфейс консоли необязателен: на версии игры, где функции консоли
+недоступны, `get_interface` всё равно работает, но
+[`available()`](../03-api-reference/04-console.mdx#available) возвращает `0`,
+и плагин всё равно должен запуститься.
+
+Про каждое поле и возвращаемое значение см.
+[Точки входа](../03-api-reference/01-entry-points.mdx).
+
+### Добавь файл сборки
+
+`tspe_plugin()` берётся из `CMakeLists.txt` в SDK. Для плагина с окном
+используй вместо него `tspe_ui_plugin()` (см.
+[Плагин с окном](./03-plugin-with-ui.mdx)).
+
+```cmake title="CMakeLists.txt"
+cmake_minimum_required(VERSION 3.24)
+project(myplugin LANGUAGES CXX)
+
+# Where you extracted the TSPE SDK.
+set(TSPE_SDK "C:/TSPE-SDK" CACHE PATH "The extracted TSPE SDK")
+
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "TSPE plugins are 64-bit. Use the x64 toolchain.")
+endif()
+set(CMAKE_CXX_STANDARD 20)
+# Static CRT: nothing extra to install on the player's PC.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_compile_options(/utf-8)
+
+# From the SDK's CMakeLists.txt.
+function(tspe_plugin target id)
+  target_include_directories(${target} PRIVATE ${TSPE_SDK}/include)
+  set_target_properties(${target} PROPERTIES OUTPUT_NAME ${id})
+endfunction()
+
+add_library(myplugin SHARED myplugin.cpp)
+tspe_plugin(myplugin myplugin)
+```
+
+Теперь в папке твоего плагина два файла:
+
+```folder title="myplugin"
+myplugin/
+  CMakeLists.txt
+  myplugin.cpp
+```
+
+### Собери
+
+:::tabs
+
+### Командная строка
+
+В x64 Native Tools Command Prompt, в папке твоего плагина:
+
+```bat
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+Ты получишь `build\myplugin.dll`. Если SDK лежит не в `C:\TSPE-SDK`, добавь к
+первой строке `-DTSPE_SDK=<его папка>`.
+
+### Visual Studio
+
+**File** > **Open** > **Folder** (Файл > Открыть > Папка) и выбери папку
+своего плагина. Visual Studio сама прочитает `CMakeLists.txt`. Выбери
+конфигурацию на панели инструментов, затем **Build** > **Build All**
+(:kbd[Ctrl + Shift + B]).
+
+Ты получишь `myplugin.dll` в `out\build\<configuration>\`.
+
+:::
+
+### Попробуй в игре
+
+В папке `bin\win_x64\tspe\` игры создай папку `myplugin\` и скопируй в неё
+`myplugin.dll`
+([как найти папку игры](../01-players/02-installation.mdx#установи)). Запусти
+игру, открой консоль (если она не открывается, см.
+[Консоль игры](../01-players/03-console-and-log.mdx#консоль-игры)) и введи:
+
+```
+myplugin hello
+myplugin hello Ana
+```
+
+`myplugin` без аргументов показывает команды плагина. Лог лежит в
+`Documents\<game>\.tspe\myplugin\myplugin.log`.
+
+Ничего не происходит? Введи `tspe list`. Если `myplugin` там как `refused`,
+после него идёт причина; если его там нет вообще, проверь имена папки и файла.
+См. [Решение проблем](../01-players/06-troubleshooting.mdx#плагин-отклонён).
+
+::::
+
+## Меняй его, пока игра работает
+
+Пересобери и скопируй новую `myplugin.dll` поверх старой: TSPE это заметит,
+выгрузит старую версию и загрузит новую. Или введи `tspe reload myplugin`. Без
+перезапуска игры.
+
+TSPE загружает каждый плагин из копии его файла, поэтому игра никогда не
+блокирует `myplugin.dll`, и ты можешь перезаписать её в любой момент.
+
+## Что дальше
+
+- [Плагин с окном](./03-plugin-with-ui.mdx): ImGui, горячая клавиша, мышь.
+- [Соглашения](./08-conventions.mdx): файлы, папки и что ты распространяешь.
+- [Версии](./09-versions.mdx): на каком TSPE работает твой плагин.

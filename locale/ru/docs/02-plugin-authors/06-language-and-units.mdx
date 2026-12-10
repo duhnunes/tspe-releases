@@ -1,0 +1,104 @@
+---
+title: Язык и единицы
+description: Следуй языку и региональным настройкам игры с помощью get_variable.
+order: 6
+related:
+  - ../03-api-reference/04-console.mdx
+---
+
+Плагин может говорить на языке игрока и использовать его единицы, читая
+собственные настройки игры. `console->get_variable` читает одну из консольных
+переменных игры так, как её показывает консоль, ничего не выполняя.
+
+## Язык игры
+
+`g_lang` содержит язык игры: `en_us`, `pt_br`, `de_de` и так далее.
+
+```cpp title="language.cpp" lineNumbers
+#include <cstring>
+#include "tspe/tspe.h"
+
+static const tspe_console_v1* console;
+static tspe_plugin* self;
+
+struct Text {
+    const char* title;
+    const char* empty;
+};
+static const Text EN = {"Trip log", "No trips yet."};
+static const Text PT = {"Diário de viagens", "Nenhuma viagem ainda."};
+static const Text* text = &EN;
+
+// true if the whole value is in out. get_variable returns the size the value
+// needs: 0 means no such setting, more than size means it was cut.
+static bool read_setting(const char* name, char* out, int size) {
+    int n = console ? console->get_variable(self, name, out, (uint32_t)size) : 0;
+    return n > 0 && n <= size;
+}
+
+static void read_language() {
+    char lang[32];
+    text = &EN;  // the fallback when there is no translation, or no console
+    if (read_setting("g_lang", lang, sizeof(lang)) && strncmp(lang, "pt_", 3) == 0)
+        text = &PT;
+}
+```
+
+Исходные файлы в UTF-8: файлы сборки SDK компилируют с `/utf-8`, поэтому
+кириллица и другие буквы попадают в игру как есть.
+
+### Когда его читать
+
+Значение меняется, пока игра работает: игрок меняет его в настройках, и у
+профиля может быть своё. Читай его, когда это важно:
+
+- в `tspe_plugin_load`;
+- в своей функции `on_profile`, после активации профиля;
+- когда открывается твоё окно.
+
+События об изменении настройки нет, так что не храни значение, прочитанное
+один раз при старте.
+
+### Шрифты для других алфавитов
+
+Без своего шрифта твоё окно использует шрифт игры. Если твой плагин
+запрашивает шрифт через [`add_font`](../03-api-reference/06-ui.mdx#add_font),
+запроси глифы, нужные языку:
+
+| Языки | Глифы |
+| :--- | :--- |
+| Латиница (английский, португальский, немецкий, польский, чешский, ...) | `TSPE_UI_GLYPHS_LATIN` |
+| Кириллица (русский, украинский, болгарский, ...) | `TSPE_UI_GLYPHS_LATIN \| TSPE_UI_GLYPHS_CYRILLIC` |
+| Греческий | `TSPE_UI_GLYPHS_LATIN \| TSPE_UI_GLYPHS_GREEK` |
+
+Эти глифы должны быть и в файле шрифта.
+
+## Единицы и другие региональные настройки
+
+Игра хранит региональные выборы игрока в других переменных:
+
+| Настройка | Для чего |
+| :--- | :--- |
+| `g_mph` | Скорость и расстояние |
+| `g_pounds` | Вес |
+| `g_psi` | Давление |
+| `g_gallon` | Объём |
+| `g_mpg` | Расход топлива |
+| `g_fahrenheit` | Температура |
+| `g_currency` | Валюта |
+| `g_clock_24` | Формат времени |
+
+`get_variable` возвращает каждую из них как текст, ровно так, как её
+показывает консоль игры. Чтобы увидеть, какие значения принимает настройка,
+введи её имя в консоли, измени опцию в игре и введи его снова.
+
+```cpp
+char value[32];
+if (read_setting("g_clock_24", value, sizeof(value))) {
+    // value is the text the console shows for g_clock_24
+}
+```
+
+> [!TIP] Попробуй в консоли
+> У плагина hello из SDK есть для этого команда: `hello setting g_lang` или имя
+> любой другой настройки.

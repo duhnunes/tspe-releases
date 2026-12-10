@@ -1,0 +1,145 @@
+---
+title: Отладка
+description: Читай логи, перезагружай во время работы, подключай Visual Studio и находи, где плагин вылетел.
+order: 7
+related:
+  - ../01-players/03-console-and-log.mdx
+---
+
+## Рабочий цикл
+
+Плагин можно пересобрать и перезагрузить, пока игра работает, так что большую
+часть времени ты вообще не перезапускаешь игру:
+
+```mermaid title="Изменить, собрать, перезагрузить"
+flowchart LR
+    A[Изменить код] --> B[cmake --build build]
+    B --> C[Скопировать DLL в tspe\myplugin]
+    C --> D[TSPE загружает новую версию]
+    D --> E[Проверить консоль и лог]
+    E --> A
+```
+
+TSPE загружает каждый плагин из копии его файла, поэтому игра никогда не
+блокирует твою DLL. Достаточно скопировать новый файл; `tspe reload <plugin>`
+делает это по запросу.
+
+Пусть сборка копирует DLL за тебя. Добавь это в свой `CMakeLists.txt`, с путём
+к своей игре:
+
+```cmake title="CMakeLists.txt"
+set(GAME_PLUGIN_DIR "C:/Program Files (x86)/Steam/steamapps/common/American Truck Simulator/bin/win_x64/tspe/myplugin")
+add_custom_command(TARGET myplugin POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${GAME_PLUGIN_DIR}"
+  COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:myplugin> "${GAME_PLUGIN_DIR}")
+```
+
+## Логи
+
+| Лог | Что в нём |
+| :--- | :--- |
+| `Documents\<game>\.tspe\<id>\<id>.log` | Всё, что твой плагин пишет через `core->log`, на любом уровне, включая `TSPE_LOG_DEBUG`. |
+| `Documents\<game>\.tspe\tspe\tspe.log` | TSPE: какие плагины загрузились или были отклонены и почему, вылеты, функции, отключённые на этой версии игры. |
+| `Documents\<game>\game.log.txt` | Собственный лог игры, со всеми строками из консоли, включая твои. |
+
+Пиши щедро через `TSPE_LOG_DEBUG`: это идёт только в твой лог, никогда в
+консоль игрока.
+
+```cpp
+core->log(self, TSPE_LOG_DEBUG, "profile set, loading stats.ini");
+```
+
+## Когда плагин вылетает
+
+Когда твой плагин вылетает в callback-функции, TSPE отключает его, выводит
+строку в консоль и пишет подробности в `tspe.log`:
+
+```text title="tspe.log"
+plugin 'myplugin' crashed in its render callback: exception 0xc0000005 at myplugin-3.dll+0x1a2b. The plugin is disabled; it is loaded again when its file changes.
+```
+
+| Часть | Значение |
+| :--- | :--- |
+| `its render callback` | Какая из твоих callback-функций выполнялась. |
+| `0xc0000005` | Код исключения Windows. `0xc0000005` — нарушение доступа: плохой указатель. |
+| `myplugin-3.dll` | Копия твоей DLL, которую загрузил TSPE. Номер меняется при каждой загрузке. |
+| `+0x1a2b` | Место в твоей DLL, считая от её начала. |
+
+Чтобы увидеть строку в своём коде, запусти снова под отладчиком (ниже): он
+остановится на вылете.
+
+## Подключение Visual Studio
+
+::::steps
+
+### Собери с отладочной информацией
+
+Собери в `RelWithDebInfo` (с оптимизацией, с `.pdb`) или в `Debug`:
+
+```bat
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build
+```
+
+DLL помнит, где лежит её `.pdb`, поэтому Visual Studio находит его, хотя TSPE
+загружает копию DLL.
+
+### Подключись к игре
+
+Пока игра работает, в Visual Studio: **Debug** > **Attach to Process**
+(Отладка > Присоединиться к процессу, :kbd[Ctrl + Alt + P]) и выбери
+`amtrucks.exe` или `eurotrucks2.exe`.
+
+### Останавливайся на вылетах
+
+TSPE перехватывает вылет в твоём плагине, чтобы игра продолжала работать, и
+это скрывает его и от отладчика. Скажи Visual Studio останавливаться сразу:
+открой **Debug** > **Windows** > **Exception Settings**
+(:kbd[Ctrl + Alt + E]), раскрой **Win32 Exceptions** и отметь
+**Access violation** (`0xc0000005`).
+
+### Ставь точки останова
+
+Открой свой исходный файл и ставь точки останова как обычно. После перезагрузки
+TSPE загружает новую копию, и Visual Studio заново загружает её символы.
+
+::::
+
+> [!WARNING] Игра встаёт на паузу вместе с отладчиком
+> Пока Visual Studio держит игру на точке останова, игра заморожена. Нажми
+> :kbd[F5], чтобы она продолжила.
+
+:::accordion
+
+### Моего плагина нет в `tspe list`
+
+Проверь, что файл — это `bin\win_x64\tspe\<id>\<id>.dll`: в своей папке, не
+прямо в `tspe\` и не в `bin\win_x64\plugins\`. Затем найди его имя в
+`tspe.log`, который скажет, куда должна идти неправильно положенная DLL.
+
+### Моя горячая клавиша ничего не делает
+
+`hotkey_set` или `add_hotkey` вернула `0`: эта комбинация есть у другого
+плагина, или клавиша печатает текст и ей нужен Ctrl или Alt. TSPE показывает
+причину на экране и в `tspe.log`; с `hotkey_set` её показывает и твой
+[`hotkey_field`](../03-api-reference/06-ui.mdx#hotkey_field), и игрок может
+выбрать там другую клавишу. См.
+[`add_hotkey`](../03-api-reference/03-input.mdx#add_hotkey).
+
+### Мой плагин отклонён
+
+`tspe list` показывает краткую причину, `tspe.log` — полную. См.
+[Решение проблем](../01-players/06-troubleshooting.mdx#плагин-отклонён).
+
+### Моя консольная команда ничего не делает
+
+`add_command` возвращает `0`, если имя недопустимо или твой плагин уже его
+использует. Запиши результат в лог. На версии игры, где консоль недоступна,
+`console->available()` возвращает `0`.
+
+### Моё окно не получает мышь
+
+Игра передаёт мышь своему ImGui, только когда активен перехват. См.
+[Плагин с окном](./03-plugin-with-ui.mdx#как-это-работает).
+
+:::

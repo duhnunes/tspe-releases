@@ -1,0 +1,274 @@
+---
+title: Input
+description: tspe.input — горячие клавиши, перехват мыши и клавиатуры у игры, состояние мыши.
+order: 3
+related:
+  - ../02-plugin-authors/03-plugin-with-ui.mdx
+---
+
+```c
+const tspe_input_v1* input =
+    (const tspe_input_v1*)host->get_interface(TSPE_INPUT_INTERFACE, TSPE_INPUT_INTERFACE_V1);
+```
+
+## Горячие клавиши
+
+### add_hotkey
+
+```c
+tspe_handle (*add_hotkey)(tspe_plugin* plugin, uint32_t vk, uint32_t modifiers, tspe_hotkey_fn fn, void* user);
+typedef void (*tspe_hotkey_fn)(const tspe_hotkey_event* event, void* user);
+```
+
+Регистрирует клавишу и её модификаторы. `fn` выполняется в главном потоке, один
+раз на нажатие, и клавиша скрывается от игры, даже когда открыта консоль.
+
+| Аргумент | Значение |
+| :--- | :--- |
+| `vk` | Код виртуальной клавиши Windows, например `'H'` или `VK_F5`. |
+| `modifiers` | `TSPE_KEY_CTRL`, `TSPE_KEY_SHIFT`, `TSPE_KEY_ALT`, объединённые через `\|`. Горячая клавиша срабатывает, только когда зажаты ровно эти модификаторы. |
+
+Возвращает `0`, и горячая клавиша не регистрируется, когда:
+
+- у другого плагина уже есть эта комбинация;
+- `vk` — клавиша, которая печатает или редактирует текст, а в `modifiers` нет
+  ни `TSPE_KEY_CTRL`, ни `TSPE_KEY_ALT`.
+
+Клавиши, которые печатают или редактируют текст: буквы, цифры, знаки
+препинания, цифровая клавиатура, пробел, Enter, Backspace, Tab, Esc, Delete,
+стрелки, Home и End. Одна или только с Shift такая горячая клавиша отнимала бы
+свою клавишу у консоли, каждого текстового поля и собственных клавиш игры
+(одиночная `M` отняла бы и карту). F1–F24 и другие клавиши могут быть
+одиночными.
+
+| Комбинация | Результат |
+| :--- | :--- |
+| `'P'` с `TSPE_KEY_CTRL \| TSPE_KEY_SHIFT` | Зарегистрирована |
+| `'P'` с `TSPE_KEY_ALT` | Зарегистрирована |
+| `'P'` одна или с `TSPE_KEY_SHIFT` | `0` |
+| `VK_F7` одна | Зарегистрирована |
+
+Когда горячая клавиша отклонена, TSPE показывает игроку короткое сообщение
+вверху экрана и пишет причину в `tspe.log`. Твой плагин получает только `0`:
+запиши это и в свой лог. Чтобы узнать причину, сначала спроси
+[`check_hotkey`](#check_hotkey).
+
+Горячие клавиши срабатывают и тогда, когда плагин
+[перехватывает клавиатуру](#capture).
+
+> [!TIP] Дай игроку выбрать клавишу
+> Для горячей клавиши, которую игрок может изменить, используй функцию горячих
+> клавиш TSPE в `tspe.ui`: [`hotkey_set`](./06-ui.mdx#hotkey_set) при загрузке,
+> затем в своём окне либо стандартное поле
+> [`hotkey_field`](./06-ui.mdx#hotkey_field), либо свой виджет поверх
+> [`hotkey_picker`](./06-ui.mdx#hotkey_picker). Они берут на себя ожидание,
+> проверку и замену. `check_hotkey` и `pause_hotkeys` ниже — низкоуровневые
+> инструменты под ними.
+
+`tspe_hotkey_event` содержит `vk` и `modifiers`.
+
+```cpp
+static void on_toggle(const tspe_hotkey_event*, void*) { show = !show; }
+
+// in tspe_plugin_load: Ctrl+Shift+P
+if (!input->add_hotkey(self, 'P', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_toggle, nullptr))
+    core->log(self, TSPE_LOG_WARNING, "Ctrl+Shift+P is not available");
+```
+
+Одна функция может обслуживать несколько клавиш: различай их по `event->vk`.
+
+### check_hotkey
+
+```c
+int (*check_hotkey)(tspe_plugin* plugin, uint32_t vk, uint32_t modifiers, char* owner, uint32_t owner_size);
+```
+
+Выполняет ту же проверку, что и `add_hotkey`, ничего не регистрируя, и говорит,
+почему был бы отказ, чтобы плагин показывал ответ TSPE, а не копировал его
+правила, которые могут измениться. Низкоуровневый инструмент:
+[`hotkey_field`](./06-ui.mdx#hotkey_field) и
+[`hotkey_picker`](./06-ui.mdx#hotkey_picker) уже его используют.
+
+| Возвращает | Значение |
+| :--- | :--- |
+| `TSPE_HOTKEY_OK` (0) | `add_hotkey` её примет. |
+| `TSPE_HOTKEY_TAKEN` (1) | Комбинация уже есть у плагина. `owner` получает его ID, который может быть и твоим. |
+| `TSPE_HOTKEY_TYPES_TEXT` (2) | Клавиша печатает или редактирует текст: ей нужен `TSPE_KEY_CTRL` или `TSPE_KEY_ALT`. |
+| `TSPE_HOTKEY_INVALID` (3) | Не клавиша, которую принимает TSPE: `vk` равен `0` или больше `0xFF`, или в `modifiers` неизвестные биты. |
+
+`owner` может быть null. Он в UTF-8, обрезан под `owner_size`.
+
+Пример выбора клавиши в [`pause_hotkeys`](#pause_hotkeys) использует её.
+
+### pause_hotkeys
+
+```c
+tspe_handle (*pause_hotkeys)(tspe_plugin* plugin);
+```
+
+Низкоуровневый инструмент для поля «нажми новую клавишу»;
+[`hotkey_field`](./06-ui.mdx#hotkey_field) и
+[`hotkey_picker`](./06-ui.mdx#hotkey_picker) используют его за тебя, и это
+рекомендуемый путь. Пока возвращённый дескриптор жив, ни одна горячая клавиша
+не срабатывает — ни чужая, ни твоя, — и каждая клавиша принадлежит твоему
+полю: TSPE скрывает все клавиши от игры и её ImGui, так что ни одно окно, меню
+или сочетание (например, Ctrl+Z в текстовом поле) не реагирует на выбираемую
+клавишу. Читай клавиатуру сам, через `GetAsyncKeyState`.
+
+Вызывай его, когда поле начинает ждать клавишу, и
+`core->unregister(self, handle)`, когда перестаёт. TSPE убирает его, если твой
+плагин выгружается. Пока он жив, TSPE не показывает на экране сообщений для
+твоих отклонённых горячих клавиш: игроку это говорит твоё поле. Клавиша, всё
+ещё зажатая в конце паузы, срабатывает только при следующем нажатии.
+
+Пусть Esc отменяет ожидание, как это делает готовое поле.
+
+Чтобы изменить горячую клавишу, проверь новые клавиши через
+[`check_hotkey`](#check_hotkey), и только потом убери старую и зарегистрируй
+новую. При отказе старая горячая клавиша остаётся, а твой экран настроек
+говорит почему:
+
+```cpp title="Выбор горячей клавиши"
+static tspe_handle hotkey, paused;
+static uint32_t hotkey_vk = 'P', hotkey_modifiers = TSPE_KEY_CTRL | TSPE_KEY_SHIFT;
+static char hotkey_note[128];  // shown under the field
+
+// The field is clicked: wait for a key. Read it each frame with GetAsyncKeyState; Esc cancels.
+static void start_waiting() {
+    if (!paused) paused = input->pause_hotkeys(self);
+}
+
+static void stop_waiting() {
+    if (paused) core->unregister(self, paused);
+    paused = 0;
+}
+
+// The player pressed a combination in the field.
+static void choose_hotkey(uint32_t vk, uint32_t modifiers) {
+    stop_waiting();
+    if (vk == hotkey_vk && modifiers == hotkey_modifiers) return;  // the one it has
+    char owner[64] = "";
+    switch (input->check_hotkey(self, vk, modifiers, owner, sizeof(owner))) {
+    case TSPE_HOTKEY_OK:
+        break;
+    case TSPE_HOTKEY_TAKEN:
+        snprintf(hotkey_note, sizeof(hotkey_note), "Used by '%s'. Hotkey unchanged.", owner);
+        return;
+    case TSPE_HOTKEY_TYPES_TEXT:
+        snprintf(hotkey_note, sizeof(hotkey_note), "That key types text: add Ctrl or Alt. Hotkey unchanged.");
+        return;
+    default:
+        snprintf(hotkey_note, sizeof(hotkey_note), "That key cannot be a hotkey. Hotkey unchanged.");
+        return;
+    }
+    if (hotkey) core->unregister(self, hotkey);
+    hotkey = input->add_hotkey(self, vk, modifiers, on_toggle, nullptr);
+    hotkey_vk = vk, hotkey_modifiers = modifiers;
+    hotkey_note[0] = 0;
+}
+```
+
+Вызывай `stop_waiting()` и тогда, когда игрок отменяет выбор или когда твоё
+окно закрывается.
+
+## Перехват ввода у игры
+
+### capture
+
+```c
+tspe_handle (*capture)(tspe_plugin* plugin, uint32_t what);
+```
+
+Забирает ввод у игры до `core->unregister(handle)` или выгрузки плагина. Пока
+активен любой перехват, игра не видит этот ввод.
+
+| `what` | Забирает |
+| :--- | :--- |
+| `TSPE_CAPTURE_MOUSE` | Движение мыши, кнопки и колесо. Показывается курсор. |
+| `TSPE_CAPTURE_KEYBOARD` | Клавиши и текст. |
+
+Перехваты складываются в стек: владелец — самый новый. Горячие клавиши
+продолжают срабатывать во время перехвата;
+[`pause_hotkeys`](#pause_hotkeys) останавливает их для выбора клавиши.
+
+```cpp
+static tspe_handle capture;
+
+static void take_input() {
+    if (!capture) capture = input->capture(self, TSPE_CAPTURE_MOUSE | TSPE_CAPTURE_KEYBOARD);
+}
+static void give_back_input() {
+    if (capture) core->unregister(self, capture);
+    capture = 0;
+}
+```
+
+> [!WARNING] Всегда отдавай его обратно
+> Пока твой перехват активен, игра не получает этот ввод. Освобождай его, когда
+> твоё окно закрывается, а не только при выгрузке.
+
+### owns_capture
+
+```c
+int (*owns_capture)(tspe_plugin* plugin);
+```
+
+`1`, если самый новый перехват принадлежит этому плагину.
+
+```cpp
+// Another plugin opened its window over ours: wait until it closes.
+if (!input->owns_capture(self)) return;
+```
+
+### mouse
+
+```c
+void (*mouse)(tspe_mouse_state* out);
+```
+
+Состояние мыши для этого кадра. Сначала установи `out->struct_size` в
+`sizeof(tspe_mouse_state)`: если он слишком мал, ничего не записывается.
+
+| Поле | Значение |
+| :--- | :--- |
+| `x`, `y` | Курсор, в пикселях back buffer. |
+| `dx`, `dy` | Движение за этот кадр, в сырых единицах мыши. |
+| `wheel` | Щелчки колеса за этот кадр. |
+| `buttons[5]` | `1` = зажата: левая, правая, средняя, x1, x2. |
+| `captured` | Флаги `TSPE_CAPTURE_*`, активные сейчас, от любого плагина. |
+
+```cpp
+static void on_render(const tspe_frame*, void*) {
+    tspe_mouse_state m = {sizeof(tspe_mouse_state)};
+    input->mouse(&m);
+    if (m.buttons[0] && input->owns_capture(self)) {
+        // left button held at (m.x, m.y) while our capture owns the mouse
+    }
+}
+```
+
+Плагин с интерфейсом читает мышь лучше через ImGui (`ImGui::GetIO()`).
+
+### on_message
+
+```c
+tspe_handle (*on_message)(tspe_plugin* plugin, tspe_message_fn fn, void* user);
+typedef void (*tspe_message_fn)(const tspe_message* message, void* user);
+```
+
+Сообщения клавиатуры и текста окна игры (`hwnd`, `msg`, `wparam`, `lparam`),
+передаваемые только пока клавиатура перехвачена. Плагину с интерфейсом это не
+нужно: игра передаёт эти клавиши своему ImGui.
+
+```cpp
+#include <windows.h>
+
+static void on_message(const tspe_message* m, void*) {
+    if (m->msg == WM_CHAR) {
+        // a typed character: (wchar_t)m->wparam
+    }
+}
+
+// in tspe_plugin_load:
+input->on_message(self, on_message, nullptr);
+```

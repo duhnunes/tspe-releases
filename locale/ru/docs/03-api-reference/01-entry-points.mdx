@@ -1,0 +1,130 @@
+---
+title: Точки входа
+description: Три экспорта плагина, tspe_plugin_info, tspe_host и как получить интерфейс.
+order: 1
+---
+
+Заголовок: `tspe/tspe.h`. Каждая структура начинается с `struct_size`; как оно
+используется, см. в [Версии](../02-plugin-authors/09-versions.mdx).
+
+## Правила для каждой функции
+
+- **Главный поток.** Вызывай TSPE из `tspe_plugin_load`, `tspe_plugin_unload`
+  или из callback-функции — все они работают в главном потоке игры. Функция,
+  которая работает и из твоих собственных потоков, говорит об этом; сегодня это
+  только [`core->log`](./02-core.mdx#log). При вызове из другого потока функция
+  отказывает (возвращает `0` или ничего не делает) и пишет причину в твой лог.
+- **UTF-8.** Каждая строка, на входе и на выходе, в UTF-8.
+- **Строки, которые возвращает TSPE,** остаются действительными до выгрузки
+  твоего плагина, если функция не говорит иного. Строки, которые ты передаёшь
+  TSPE, копируются.
+
+## Экспорты
+
+Плагин экспортирует эти три функции. `TSPE_PLUGIN_EXPORT` объявляет их с
+C-линковкой и `__declspec(dllexport)`.
+
+### tspe_plugin_query
+
+```c
+TSPE_PLUGIN_EXPORT const tspe_plugin_info* tspe_plugin_query(void);
+```
+
+Описывает плагин. Вызывается до `tspe_plugin_load` и может вызываться без
+загрузки плагина: никаких побочных эффектов. Возвращай указатель на статическое
+хранилище.
+
+### tspe_plugin_load
+
+```c
+TSPE_PLUGIN_EXPORT int tspe_plugin_load(const tspe_host* host);
+```
+
+Запускает плагин: здесь запрашивай интерфейсы и регистрируй callback-функции.
+Возвращай `0` при успехе; всё остальное значит, что плагин не запустился: TSPE
+убирает то, что он зарегистрировал, пишет значение в лог и показывает плагин
+как `refused`. `tspe_plugin_unload` тогда не вызывается, так что перед
+возвратом освободи то, что создал сам.
+
+### tspe_plugin_unload
+
+```c
+TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void);
+```
+
+Останавливает плагин. Останови свои потоки, дождись их и освободи то, что
+создал сам. Затем TSPE убирает всё, что зарегистрировал плагин, и освобождает
+DLL. Вызывается и при выходе из игры: см.
+[`game_exiting`](./02-core.mdx#game_exiting).
+
+## tspe_plugin_info
+
+```c
+typedef struct tspe_plugin_info {
+    uint32_t struct_size;
+    const char* id;
+    const char* name;
+    uint32_t version;
+    uint32_t min_tspe_version;
+    int32_t priority;
+} tspe_plugin_info;
+```
+
+| Поле | Значение |
+| :--- | :--- |
+| `struct_size` | `sizeof(tspe_plugin_info)`. |
+| `id` | Уникальный ID: 1-63 буквы, цифры, `_`, `-`, `.`; регистр не учитывается. DLL должна называться `<id>.dll`. Зарезервированные ID см. в [ID плагина](../02-plugin-authors/08-conventions.mdx#id-плагина). |
+| `name` | Отображаемое имя. |
+| `version` | Версия плагина, `TSPE_MAKE_VERSION(...)`. |
+| `min_tspe_version` | Самый старый TSPE, на котором работает плагин, обычно `TSPE_VERSION`. |
+| `priority` | Порядок вызова: меньшее идёт первым; при равенстве — по ID. `0` — хорошее значение по умолчанию. |
+
+## tspe_host
+
+```c
+typedef struct tspe_host {
+    uint32_t struct_size;
+    uint32_t tspe_version;
+    tspe_plugin* self;
+    const void* (*get_interface)(const char* name, uint32_t version);
+} tspe_host;
+```
+
+| Поле | Значение |
+| :--- | :--- |
+| `tspe_version` | Версия запущенного TSPE. |
+| `self` | Дескриптор этого плагина. Передавай его в каждый вызов API, который принимает `tspe_plugin*`. |
+| `get_interface` | Возвращает таблицу интерфейса или `NULL`, если у этого TSPE нет этой версии интерфейса. Таблица действительна до выгрузки твоего плагина. |
+
+### Интерфейсы
+
+| Имя | Версия | Таблица | Страница |
+| :--- | :--- | :--- | :--- |
+| `TSPE_CORE_INTERFACE` (`"tspe.core"`) | `TSPE_CORE_INTERFACE_V1` | `tspe_core_v1` | [Core](./02-core.mdx) |
+| `TSPE_INPUT_INTERFACE` (`"tspe.input"`) | `TSPE_INPUT_INTERFACE_V1` | `tspe_input_v1` | [Input](./03-input.mdx) |
+| `TSPE_CONSOLE_INTERFACE` (`"tspe.console"`) | `TSPE_CONSOLE_INTERFACE_V1` | `tspe_console_v1` | [Console](./04-console.mdx) |
+| `TSPE_PROFILE_INTERFACE` (`"tspe.profile"`) | `TSPE_PROFILE_INTERFACE_V1` | `tspe_profile_v1` | [Profile](./05-profile.mdx) |
+| `TSPE_UI_INTERFACE` (`"tspe.ui"`) | `TSPE_UI_INTERFACE_V1` | `tspe_ui_v1` | [UI](./06-ui.mdx) |
+
+```c
+const tspe_core_v1* core =
+    (const tspe_core_v1*)host->get_interface(TSPE_CORE_INTERFACE, TSPE_CORE_INTERFACE_V1);
+```
+
+Имена, начинающиеся с `tspe.`, принадлежат самому TSPE.
+
+## Общие типы
+
+| Тип | Значение |
+| :--- | :--- |
+| `tspe_plugin` | Непрозрачный: один на каждый загруженный плагин. |
+| `tspe_handle` | Регистрация (`uint64_t`). `0` значит, что она не удалась. Убери одну раньше через [`unregister`](./02-core.mdx#unregister); остальное TSPE убирает при выгрузке плагина. |
+| `tspe_log_level` | `TSPE_LOG_DEBUG` (0), `TSPE_LOG_INFO` (1), `TSPE_LOG_WARNING` (2), `TSPE_LOG_ERROR` (3). |
+
+## Макросы версий
+
+| Макрос | Значение |
+| :--- | :--- |
+| `TSPE_MAKE_VERSION(major, minor, patch)` | Упаковывает версию в `uint32_t`. |
+| `TSPE_VERSION_MAJOR(v)`, `TSPE_VERSION_MINOR(v)`, `TSPE_VERSION_PATCH(v)` | Распаковывают её. |
+| `TSPE_VERSION` | Версия TSPE, которую описывают заголовки. |

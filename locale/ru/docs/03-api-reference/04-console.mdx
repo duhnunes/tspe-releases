@@ -1,0 +1,177 @@
+---
+title: Console
+description: tspe.console — команды в консоли игры, запись в неё, выполнение команд, чтение настроек игры.
+order: 4
+related:
+  - ../02-plugin-authors/06-language-and-units.mdx
+---
+
+```c
+const tspe_console_v1* console =
+    (const tspe_console_v1*)host->get_interface(TSPE_CONSOLE_INTERFACE, TSPE_CONSOLE_INTERFACE_V1);
+```
+
+Каждая функция здесь работает только в главном потоке.
+
+### available
+
+```c
+int (*available)(void);
+```
+
+`1`, если функции консоли работают на этой версии игры. Обновление игры может
+сделать их недоступными, пока TSPE не обновится; плагин должен запускаться и
+без них.
+
+```cpp
+if (console && !console->available())
+    core->log(self, TSPE_LOG_WARNING, "console commands are not available on this game version");
+```
+
+## Команды
+
+### add_command
+
+```c
+tspe_handle (*add_command)(tspe_plugin* plugin, const char* name, const char* help, tspe_command_fn fn, void* user);
+typedef void (*tspe_command_fn)(const tspe_command_event* event, void* user);
+```
+
+Добавляет консольную команду `<plugin id> <name>`. Обе строки копируются.
+Возвращает `0`, если имя недопустимо или у плагина оно уже есть.
+
+| Аргумент | Значение |
+| :--- | :--- |
+| `name` | От 1 до 32 букв, цифр, `_`, `-`, `.`; регистр не учитывается. |
+| `help` | Короткая строка, обычно аргументы и что делает команда. Может быть `NULL`. |
+
+Игрок вводит `<plugin id> <name> [arguments]`, например `myplugin speed 80`.
+Поскольку ID начинает каждую команду, делай его коротким и лёгким для ввода:
+см. [Как выбрать ID](../02-plugin-authors/08-conventions.mdx#как-выбрать-id).
+`fn` выполняется в главном потоке, внутри обработки команд консоли, и получает
+`tspe_command_event`:
+
+| Поле | Значение |
+| :--- | :--- |
+| `name` | Команда, как она была зарегистрирована. |
+| `args` | Остаток строки, без окружающих пробелов; `""`, если ничего. |
+
+TSPE сам отвечает на справку: `<plugin id>` без аргументов (или
+`<plugin id> --help`) показывает команды плагина с их справкой, а
+`<plugin id> <name> --help` показывает справку этой команды, не вызывая её.
+
+```cpp title="myplugin speed <km/h>"
+#include <cstdlib>
+
+static int limit = 80;
+
+static void cmd_speed(const tspe_command_event* e, void*) {
+    char line[64];
+    if (*e->args) limit = std::atoi(e->args);
+    snprintf(line, sizeof(line), "speed limit: %d km/h", limit);
+    console->print(self, TSPE_LOG_INFO, line);
+}
+
+// in tspe_plugin_load:
+if (!console->add_command(self, "speed", "[km/h]  show or set the speed limit", cmd_speed, nullptr))
+    core->log(self, TSPE_LOG_ERROR, "could not add the speed command");
+```
+
+Ввод `myplugin speed 90` показывает:
+
+```text title="Консоль игры"
+[myplugin] speed limit: 90 km/h
+```
+
+Игра всегда идёт первой: если у игры есть команда или настройка с тем же
+именем, что и ID плагина, выполняется игровая. TSPE отклоняет такой плагин при
+загрузке.
+
+### print
+
+```c
+void (*print)(tspe_plugin* plugin, int level, const char* text);
+```
+
+Пишет строку в консоль игры и в `game.log.txt`, с префиксом `[<plugin id>]`, с
+собственными уровнями игры. Работает и из `tspe_plugin_load`, даже когда
+плагин потом отказывается загружаться: строки, записанные до появления консоли
+игры, ждут и появляются в ней по порядку при запуске игры.
+
+| `level` | Показывается |
+| :--- | :--- |
+| `TSPE_LOG_INFO` | Обычным цветом. |
+| `TSPE_LOG_WARNING`, `TSPE_LOG_ERROR` | Также в фильтре консоли "Errors & Warnings"; `game.log.txt` помечает их `<WARNING>` и `<ERROR>`. |
+| `TSPE_LOG_DEBUG` | Только в собственном логе плагина, никогда в консоли. |
+
+```cpp
+console->print(self, TSPE_LOG_INFO, "profile loaded");
+console->print(self, TSPE_LOG_WARNING, "settings.ini had a bad value; using the default");
+```
+
+Оставь консоль для того, что должен видеть игрок; подробности пиши в свой лог
+через [`core->log`](./02-core.mdx#log).
+
+### execute
+
+```c
+int (*execute)(tspe_plugin* plugin, const char* line);
+```
+
+Выполняет строку консоли ровно так, как если бы её ввёл игрок: команды игры,
+`tspe ...` и команды других плагинов. Строка — не длиннее 1000 символов.
+
+| Возвращает | Значение |
+| :--- | :--- |
+| `TSPE_CONSOLE_ACCEPTED` (1) | Команда существует и выполнилась. |
+| `TSPE_CONSOLE_UNKNOWN` (2) | Такой команды нет. |
+| `TSPE_CONSOLE_FAILED` (0) | Не выполнено: недоступно на этой версии игры, строка пустая или слишком длинная, игра её отклонила или она не удалась. |
+
+Сравнивай с именами, а не с числами.
+
+```cpp
+// warp is one of the game's console commands.
+int r = console->execute(self, "warp 1");
+if (r != TSPE_CONSOLE_ACCEPTED) core->log(self, TSPE_LOG_WARNING, "warp did not run");
+```
+
+## Настройки игры
+
+### get_variable
+
+```c
+int (*get_variable)(tspe_plugin* plugin, const char* name, char* out, uint32_t out_size);
+```
+
+Читает одну из настроек игры (её консольных переменных) так, как её показывает
+консоль, ничего не выполняя. Пишет значение как текст в `out` и возвращает
+нужный размер, включая завершающий ноль:
+
+| Возвращает | Значение |
+| :--- | :--- |
+| `0` | Такой настройки нет, или настройки нельзя прочитать на этой версии игры. |
+| От `1` до `out_size` | Всё значение в `out`. |
+| Больше `out_size` | Значение обрезано, чтобы поместиться. Вызови снова с буфером такого размера. |
+
+Значения не длиннее 256 символов, так что буфер в 257 байт всегда вмещает
+значение целиком.
+
+Значения меняются, пока игра работает (настройки игрока и настройки профиля,
+когда профиль активируется), так что читай их, когда они нужны, а не один раз.
+
+| Настройка | Что это |
+| :--- | :--- |
+| `g_lang` | Язык игры: `en_us`, `pt_br`, `de_de`, ... |
+| `g_mph`, `g_pounds`, `g_psi`, `g_gallon`, `g_mpg`, `g_fahrenheit`, `g_currency`, `g_clock_24` | Остальные региональные настройки. |
+
+Ввод имени настройки в консоли игры показывает её значение.
+
+```cpp
+char lang[32];
+int n = console->get_variable(self, "g_lang", lang, sizeof(lang));
+if (n > 0 && n <= (int)sizeof(lang)) {
+    // lang is "en_us", "pt_br", ...
+}
+```
+
+Руководство: [Язык и единицы](../02-plugin-authors/06-language-and-units.mdx).
