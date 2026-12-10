@@ -1,0 +1,95 @@
+---
+title: Profile
+description: tspe.profile — profil hráče, kdy se mění, a složka s daty pro každý profil.
+order: 5
+related:
+  - ../02-plugin-authors/04-saving-data.mdx
+---
+
+```c
+const tspe_profile_v1* profiles =
+    (const tspe_profile_v1*)host->get_interface(TSPE_PROFILE_INTERFACE, TSPE_PROFILE_INTERFACE_V1);
+```
+
+Hra aktivuje profil už na úvodní obrazovce (naposledy použitý) a znovu pokaždé,
+když si hráč vybere jiný. Každý plugin má vlastní složku pro každý profil,
+uvnitř složky TSPE, nikdy uvnitř profilových složek hry:
+
+```
+Documents\<game>\.tspe\<plugin id>\profiles\<profile folder>\
+```
+
+### available
+
+```c
+int (*available)(void);
+```
+
+`1`, pokud TSPE na této verzi hry pozná, kdy se aktivuje profil. Aktualizace
+hry to může znepřístupnit, dokud se TSPE neaktualizuje. Bez toho `current()`
+vrací `0` a `on_profile` se nikdy nezavolá: ponech vlastní výchozí hodnoty
+pluginu.
+
+### current
+
+```c
+int (*current)(tspe_plugin* plugin, tspe_profile* out);
+```
+
+Aktivní profil: vyplní `*out` a vrátí `1`, nebo vrátí `0`, pokud hra ještě
+žádný neaktivovala. Nejdřív nastav `out->struct_size`.
+
+```cpp
+tspe_profile p = {sizeof(tspe_profile)};
+if (profiles->current(self, &p)) {
+    // p.name, p.data_dir, ...
+}
+```
+
+### on_profile
+
+```c
+tspe_handle (*on_profile)(tspe_plugin* plugin, tspe_profile_fn fn, void* user);
+typedef void (*tspe_profile_fn)(const tspe_profile* profile, void* user);
+```
+
+Zavolá `fn` pokaždé, když hra aktivuje profil, i když znovu aktivuje ten
+stejný. Hlavní vlákno, mezi snímky. Plugin načtený po aktivaci profilu pro něj
+zavolán není: při načtení se zeptej `current()`.
+
+```cpp
+static void on_profile(const tspe_profile* p, void*) {
+    logf(TSPE_LOG_INFO, "profile '%s' set, data in %s", p->name, p->data_dir);
+}
+
+// in tspe_plugin_load:
+profiles->on_profile(self, on_profile, nullptr);
+tspe_profile now = {sizeof(tspe_profile)};
+if (profiles->current(self, &now)) on_profile(&now, nullptr);
+```
+
+Návod: [Ukládání nastavení a dat](../02-plugin-authors/04-saving-data.mdx#data-pro-každý-profil).
+
+## tspe_profile
+
+Řetězce zůstávají platné po celou herní relaci.
+
+| Pole | Význam |
+| :--- | :--- |
+| `kind` | `TSPE_PROFILE_LOCAL`, `TSPE_PROFILE_STEAM_CLOUD` nebo `TSPE_PROFILE_OTHER` (typ, který TSPE nezná). |
+| `name` | Jméno profilu, jak ho ukazuje hra. |
+| `folder` | Jméno, které hra dává jeho složce: jméno v šestnáctkové soustavě. |
+| `data_dir` | Složka tohoto pluginu pro tento profil, už vytvořená, zakončená zpětným lomítkem. |
+| `game_dir` | Složka hry pro samotný profil (`profile.sii`, `config.cfg`, `save\`). `""`, pokud je neznámá. |
+| `game_local_dir` | Část profilu, která zůstává na tomto počítači (`config_local.cfg`, `controls.sii`). `""`, pokud je neznámá. |
+
+`game_dir` a `game_local_dir` končí zpětným lomítkem:
+
+| Typ | `game_dir` | `game_local_dir` |
+| :--- | :--- | :--- |
+| Místní | `Documents\<game>\profiles\<folder>\` | stejné jako `game_dir` |
+| Steam Cloud | `<Steam>\userdata\<user>\<app id>\remote\profiles\<folder>\` (co Steam synchronizuje) | `Documents\<game>\steam_profiles\<folder>\` |
+
+> [!WARNING]
+> `game_dir` a `game_local_dir` jsou soubory hráče. Čti je, pokud musíš; nikdy
+> do nich nezapisuj. Svá vlastní data ukládej do `data_dir`.

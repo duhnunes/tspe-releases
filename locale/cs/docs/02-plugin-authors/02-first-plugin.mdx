@@ -1,0 +1,289 @@
+---
+title: Tvůj první plugin
+description: Sestav příklady ze SDK a pak vlastní plugin, který přidá příkaz konzole.
+order: 2
+related:
+  - ./03-plugin-with-ui.mdx
+  - ./04-saving-data.mdx
+  - ./07-debugging.mdx
+---
+
+## Co potřebuješ
+
+- **[Visual Studio 2022](https://visualstudio.microsoft.com/downloads/)**
+  (edice Community je zdarma), nebo **Build Tools for Visual Studio 2022** ze
+  stejné stránky, s úlohou **Desktop development with C++** (Vývoj desktopových
+  aplikací pomocí C++). Ta přinese kompilátor.
+- **[CMake](https://cmake.org/) 3.24 nebo novější** a
+  **[Ninja](https://ninja-build.org/)**, nástroje pro sestavení, které používají
+  příkazy níže. Instalátor Visual Studia má obojí: v úloze
+  **Desktop development with C++** zkontroluj, že je v seznamu vpravo zaškrtnuté
+  **C++ CMake tools for Windows**. Je to doporučená část úlohy, ne povinná, tak
+  ji před instalací zaškrtni.
+- **SDK TSPE**, tlačítkem **Download the SDK** na
+  [webu TSPE](https://tspe.duhnunes.dev). Rozbal ho do `C:\TSPE-SDK`: soubor pro
+  sestavení níže ho tam ve výchozím stavu hledá.
+- **Nainstalované TSPE** ve hře. Viz [Instalace](../01-players/02-installation.mdx).
+
+S pluginy TSPE začínáš? Nejdřív si přečti [Přehled](./01-overview.mdx): jak TSPE
+načítá plugin a pravidla, díky kterým je znovunačtení bezpečné.
+
+SDK obsahuje:
+
+```folder title="C:\TSPE-SDK"
+TSPE-SDK/
+  include/
+    tspe/
+      tspe.h
+      tspe_ui.h
+      tspe_game_imconfig.h
+  imgui/
+  lib/
+    tspe_ui.lib
+  examples/
+    hello_plugin/
+    hello_ui/
+  CMakeLists.txt
+  README.md
+  LICENSE.txt
+```
+
+| Soubor | Co to je |
+| :--- | :--- |
+| `include/tspe/tspe.h` | API pluginů: vstupní body, logování, vykreslování, input, konzole, profil. Jeho komentáře slouží i jako reference. |
+| `include/tspe/tspe_ui.h` | API rozhraní: okna Dear ImGui v rozhraní hry, písma. |
+| `include/tspe/tspe_game_imconfig.h` | Konfigurace ImGui hry. Každý plugin s rozhraním se s ní sestavuje. |
+| `imgui/` | Hlavičky Dear ImGui 1.91.9b, verze, kterou používá hra (MIT). |
+| `lib/tspe_ui.lib` | Importní knihovna pro `tspe_ui.dll`: pluginy s rozhraním ji linkují. |
+| `examples/hello_plugin` | Plugin bez rozhraní: logování, kreslení, příkazy konzole, profil, nastavení hry. |
+| `examples/hello_ui` | Plugin s oknem, klávesovou zkratkou, zachycením myši a klávesnice, písmy. |
+| `CMakeLists.txt` | Sestaví oba příklady, s `tspe_plugin()` a `tspe_ui_plugin()` ke zkopírování do tvého projektu. |
+
+## Sestavení příkladů
+
+::::steps
+
+### Otevři x64 Native Tools Command Prompt
+
+V nabídce Start: **x64 Native Tools Command Prompt for VS 2022**. Přidá do cesty
+kompilátor, CMake a Ninja. Zkontroluj, že jsou oba nástroje k dispozici:
+
+```bat
+cmake --version
+ninja --version
+```
+
+Pokud některý z nich nenajde, otevři Visual Studio Installer, zvol **Modify**
+(Upravit) a zaškrtni **C++ CMake tools for Windows**.
+
+### Sestav
+
+Ve složce SDK:
+
+```bat
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+Dostaneš `build\bin\hello.dll` a `build\bin\hello_ui.dll`.
+
+### Nainstaluj a vyzkoušej
+
+Každá patří do vlastní složky pojmenované podle svého ID, v `bin\win_x64\tspe\`
+hry: `tspe\hello\hello.dll` a `tspe\hello_ui\hello_ui.dll`. Spusť hru a otevři
+konzoli:
+
+- `tspe list` ukáže načtené pluginy.
+- `hello say hi` odpoví z pluginu hello.
+- `hello run tspe list` spustí řádek konzole přes API a ukáže, co TSPE
+  odpovědělo.
+- :kbd[Ctrl + Shift + H] otevře okno hello_ui.
+
+::::
+
+## Tvůj vlastní plugin
+
+Tento plugin přidá příkaz konzole, `myplugin hello [name]`, a zapisuje do svého
+logu.
+
+::::steps
+
+### Vyber ID
+
+Písmena, číslice, `_`, `-` a `.`, až 63 znaků. Jméno souboru DLL musí být ID:
+`myplugin.dll`. Která ID nemůžeš použít, najdeš v
+[Konvencích](./08-conventions.mdx#id-pluginu).
+
+### Napiš plugin
+
+```cpp title="myplugin.cpp"
+// My first TSPE plugin: adds the console command "myplugin hello [name]".
+#include <cstdio>
+#include "tspe/tspe.h"
+
+static const tspe_core_v1* core;
+static const tspe_console_v1* console;
+static tspe_plugin* self;
+static int greetings;
+
+// "myplugin hello [name]": answers in the game console.
+static void cmd_hello(const tspe_command_event* event, void*) {
+    char line[256];
+    snprintf(line, sizeof(line), "hello, %s! (%d so far)", *event->args ? event->args : "driver", ++greetings);
+    console->print(self, TSPE_LOG_INFO, line);
+}
+
+static const tspe_plugin_info info = {
+    sizeof(tspe_plugin_info),       // struct_size
+    "myplugin",                     // id: the DLL must be named myplugin.dll
+    "My first plugin",              // name
+    TSPE_MAKE_VERSION(1, 0, 0),  // the plugin's own version
+    TSPE_VERSION,                // min_tspe_version: the TSPE these headers describe
+    0,                           // priority
+};
+
+TSPE_PLUGIN_EXPORT const tspe_plugin_info* tspe_plugin_query(void) { return &info; }
+
+TSPE_PLUGIN_EXPORT int tspe_plugin_load(const tspe_host* host) {
+    self = host->self;
+    core = (const tspe_core_v1*)host->get_interface(TSPE_CORE_INTERFACE, TSPE_CORE_INTERFACE_V1);
+    if (!core) return 1;  // not 0: TSPE does not load the plugin
+    console = (const tspe_console_v1*)host->get_interface(TSPE_CONSOLE_INTERFACE, TSPE_CONSOLE_INTERFACE_V1);
+    if (console) console->add_command(self, "hello", "[name]  say hello", cmd_hello, nullptr);
+    core->log(self, TSPE_LOG_INFO, "myplugin loaded");
+    return 0;
+}
+
+TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void) {
+    // The console command is removed by TSPE. Free here only what the plugin made itself.
+    core->log(self, TSPE_LOG_INFO, "myplugin unloading");
+}
+```
+
+Co dělá každá část:
+
+- **`tspe_plugin_query`** řekne TSPE, kdo plugin je: jeho ID, jméno a verzi a
+  nejstarší TSPE, na kterém běží. TSPE ji čte před načtením pluginu a může ji
+  číst i bez jeho načtení, proto jen vrací `info`.
+- **`tspe_plugin_load`** spustí plugin. `host->self` je handle pluginu,
+  předávaný v každém volání. `get_interface` si od TSPE vyžádá skupinu funkcí:
+  `core` pro log, `console` pro příkazy. Návratová hodnota `0` znamená, že se
+  plugin spustil; s jakoukoli jinou ho TSPE ukáže v `tspe list` jako
+  `refused`.
+- **`cmd_hello`** běží pokaždé, když hráč napíše `myplugin hello`.
+  `event->args` je to, co bylo napsáno potom (`""`, když nic), a
+  `console->print` odpoví v konzoli, s `[myplugin]` na začátku.
+- **`tspe_plugin_unload`** běží předtím, než TSPE plugin uvolní: když ho znovu
+  načítáš, odstraňuješ nebo zavíráš hru. TSPE odstraní příkaz samo; tady uvolni
+  jen to, co plugin vytvořil sám.
+- **`greetings`** počítá pozdravy. Po znovunačtení počítadlo začíná znovu od
+  `0`, protože znovunačtení načte novou kopii DLL.
+
+Rozhraní konzole je volitelné: na verzi hry, kde funkce konzole nejsou
+dostupné, `get_interface` stále funguje, ale
+[`available()`](../03-api-reference/04-console.mdx#available) vrací `0` a
+plugin by se měl spustit i tak.
+
+Ke každému poli a návratové hodnotě viz
+[Vstupní body](../03-api-reference/01-entry-points.mdx).
+
+### Přidej soubor pro sestavení
+
+`tspe_plugin()` pochází z `CMakeLists.txt` v SDK. Pro plugin s oknem použij
+místo toho `tspe_ui_plugin()` (viz [Plugin s oknem](./03-plugin-with-ui.mdx)).
+
+```cmake title="CMakeLists.txt"
+cmake_minimum_required(VERSION 3.24)
+project(myplugin LANGUAGES CXX)
+
+# Where you extracted the TSPE SDK.
+set(TSPE_SDK "C:/TSPE-SDK" CACHE PATH "The extracted TSPE SDK")
+
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "TSPE plugins are 64-bit. Use the x64 toolchain.")
+endif()
+set(CMAKE_CXX_STANDARD 20)
+# Static CRT: nothing extra to install on the player's PC.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_compile_options(/utf-8)
+
+# From the SDK's CMakeLists.txt.
+function(tspe_plugin target id)
+  target_include_directories(${target} PRIVATE ${TSPE_SDK}/include)
+  set_target_properties(${target} PROPERTIES OUTPUT_NAME ${id})
+endfunction()
+
+add_library(myplugin SHARED myplugin.cpp)
+tspe_plugin(myplugin myplugin)
+```
+
+Složka tvého pluginu teď obsahuje dva soubory:
+
+```folder title="myplugin"
+myplugin/
+  CMakeLists.txt
+  myplugin.cpp
+```
+
+### Sestav
+
+:::tabs
+
+### Příkazový řádek
+
+V x64 Native Tools Command Prompt, ve složce tvého pluginu:
+
+```bat
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+Dostaneš `build\myplugin.dll`. Pokud je SDK jinde než v `C:\TSPE-SDK`, přidej
+k prvnímu řádku `-DTSPE_SDK=<jeho složka>`.
+
+### Visual Studio
+
+**File** > **Open** > **Folder** (Soubor > Otevřít > Složka) a vyber složku
+svého pluginu. Visual Studio přečte `CMakeLists.txt` samo. Na panelu nástrojů
+vyber konfiguraci a pak **Build** > **Build All** (:kbd[Ctrl + Shift + B]).
+
+Dostaneš `myplugin.dll` v `out\build\<configuration>\`.
+
+:::
+
+### Vyzkoušej ho ve hře
+
+Ve složce `bin\win_x64\tspe\` hry vytvoř složku `myplugin\` a zkopíruj do ní
+`myplugin.dll`
+([jak najít složku hry](../01-players/02-installation.mdx#nainstaluj)). Spusť
+hru, otevři konzoli (pokud se neotevře, viz
+[Herní konzole](../01-players/03-console-and-log.mdx#herní-konzole)) a napiš:
+
+```
+myplugin hello
+myplugin hello Ana
+```
+
+Samotné `myplugin` vypíše příkazy pluginu. Log je v
+`Documents\<game>\.tspe\myplugin\myplugin.log`.
+
+Nic se neděje? Napiš `tspe list`. Pokud je tam `myplugin` jako `refused`,
+následuje důvod; pokud tam vůbec není, zkontroluj jména složky a souboru. Viz
+[Řešení problémů](../01-players/06-troubleshooting.mdx#plugin-je-odmítnut).
+
+::::
+
+## Měň ho za běhu hry
+
+Znovu sestav a zkopíruj novou `myplugin.dll` přes tu starou: TSPE si toho
+všimne, uvolní starou verzi a načte novou. Nebo napiš `tspe reload myplugin`.
+Bez restartu hry.
+
+TSPE načítá každý plugin z kopie jeho souboru, takže hra `myplugin.dll` nikdy
+nezamkne a můžeš ji kdykoli přepsat.
+
+## Co dál
+
+- [Plugin s oknem](./03-plugin-with-ui.mdx): ImGui, klávesová zkratka, myš.
+- [Konvence](./08-conventions.mdx): soubory, složky a co distribuuješ.
+- [Verze](./09-versions.mdx): na kterém TSPE tvůj plugin běží.

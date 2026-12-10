@@ -1,0 +1,70 @@
+---
+title: Nahlášení problému
+description: Kde nahlásit problém s TSPE nebo s pluginem a co poslat.
+order: 7
+related:
+  - ./06-troubleshooting.mdx
+  - ./03-console-and-log.mdx
+---
+
+Nejdřív se podívej do [Řešení problémů](./06-troubleshooting.mdx): většina
+problémů je tam i s řešením.
+
+## TSPE, nebo plugin?
+
+- **Problém pluginu:** okno, klávesová zkratka nebo funkce pluginu se chová
+  špatně, `tspe list` ukazuje ten plugin jako `refused` nebo `faulted`, nebo
+  problém zmizí, když odstraníš složku toho pluginu. Opravuje ho jeho autor:
+  viz [Problém s pluginem](#problém-s-pluginem).
+- **Problém TSPE:** hra se s nainstalovaným TSPE nespustí nebo padá, řádek TSPE
+  se v hlavním menu neobjeví, příkaz `tspe` nedělá to, co říkají tyto stránky,
+  nebo problém zůstává i po odstranění všech pluginů. Nahlas ho podle postupu
+  níže.
+
+Nejsi si jistý? Nahlas ho tady: to je v pořádku.
+
+## Nahlášení problému s TSPE
+
+Problémy s TSPE se hlásí na GitHubu, pomocí formuláře. Potřebuješ účet na
+GitHubu; je zdarma.
+
+::::steps
+
+### Shromáždi, co formulář požaduje
+
+V herní konzoli:
+
+- `tspe --version`: verze TSPE, hra a její verze.
+- `tspe list`: pluginy a jejich stav.
+
+A tyto soubory:
+
+| Soubor | Kde |
+| :--- | :--- |
+| `tspe.log` | `Documents\<game>\.tspe\tspe\` |
+| Log dotčeného pluginu | `Documents\<game>\.tspe\<plugin>\` |
+| `game.log.txt` | `Documents\<game>\` |
+
+Pokud se hra nespustí, konzoli vynech: stačí soubory.
+
+### Otevři formulář
+
+[Nahlásit problém s TSPE](https://github.com/duhnunes/tspe-releases/issues/new?template=bug_report.yml)
+na GitHubu. Vyber hru, vlož, co vypsaly příkazy, a napiš, co jsi udělal, co jsi
+čekal a co se stalo místo toho.
+
+### Přilož logy
+
+Přetáhni soubory do pole **Logs** ve formuláři, pak **Create**. Hlášení je
+veřejné: kdokoli si ho může přečíst a doplnit, že se mu to děje taky.
+
+::::
+
+Jedno hlášení na jeden problém. Pokud už nějaké tvůj problém popisuje, doplň
+tam, co je u tebe jinak, místo abys otevíral nové.
+
+## Problém s pluginem
+
+Každý plugin dělá a opravuje jeho vlastní autor: použij místo, které jeho
+stránka uvádí pro hlášení. Pošli mu to, co vypisuje
+[Než požádáš o pomoc](./06-troubleshooting.mdx#než-požádáš-o-pomoc).

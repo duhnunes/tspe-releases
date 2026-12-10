@@ -1,0 +1,30 @@
+---
+title: Odinstalace
+description: Odstraň TSPE a, pokud chceš, i jeho data.
+order: 4
+---
+
+::::steps
+
+### Zavři hru
+
+### Smaž soubory TSPE
+
+Ve složce `bin\win_x64` hry smaž `winmm.dll`, `tspe.dll` a složku `tspe`.
+Složka `tspe` obsahuje i tvoje pluginy TSPE: přesuň ty, které si chceš
+ponechat.
+
+### Vrať jinému pluginu jeho winmm.dll
+
+Pokud jsi při instalaci TSPE přejmenoval `winmm.dll` jiného pluginu na
+`winmm_chain.dll`, přejmenuj ho zpátky na `winmm.dll`.
+
+::::
+
+TSPE nikdy neměnilo tvoje herní soubory, uložené pozice ani profily, takže
+není nic dalšího, co by se muselo vracet.
+
+## Odstranění i dat
+
+Log a data pluginů zůstávají v `Documents\<game>\.tspe`, pro případ, že TSPE
+nainstaluješ znovu. Smaž tuto složku, abys odstranil i je.

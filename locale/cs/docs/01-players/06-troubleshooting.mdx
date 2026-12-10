@@ -1,0 +1,61 @@
+---
+title: Řešení problémů
+description: TSPE se nespouští, plugin je odmítnut nebo vypnut.
+order: 6
+---
+
+## TSPE se zřejmě nespouští
+
+Když TSPE běží, hlavní menu hry ukazuje vlevo dole
+`TSPE <version> | N plugins loaded`. Bez tohoto řádku:
+
+- Zkontroluj, že `winmm.dll` a `tspe.dll` jsou v `bin\win_x64`, vedle `.exe`
+  hry, a `tspe_ui.dll` v `bin\win_x64\tspe\tspe\`.
+- Zkontroluj, že hra používá DirectX 11. Viz [Omezení](./05-limitations.mdx).
+- Otevři [log](./03-console-and-log.mdx#log). Pokud `tspe.log` vůbec není,
+  TSPE se nespustilo: jiný plugin možná nahradil jeho `winmm.dll`. Viz
+  [Jiný winmm.dll](./02-installation.mdx#jiný-winmmdll).
+
+## Plugin je odmítnut
+
+`tspe list` ukazuje plugin jako `refused` s krátkým důvodem; log má celý.
+Obvyklé důvody:
+
+| Důvod | Co dělat |
+| :--- | :--- |
+| `needs TSPE <version>` | Plugin byl udělán pro jinou verzi TSPE. Aktualizuj TSPE z [oficiálního webu](https://tspe.duhnunes.dev) nebo si stáhni verzi pluginu, která odpovídá tvému TSPE. |
+| `must be tspe\<id>\<id>.dll` | Soubor pluginu nebo jeho složka byly přejmenovány. Vrať jim jména uvedená v důvodu. |
+| `invalid ID`, `reserved ID` nebo ID je příkaz či nastavení konzole | Problém je v samotném pluginu: dej vědět jeho autorovi. |
+
+Odmítnutý plugin se zkusí znovu, když se změní jeho soubor, takže po jeho
+nahrazení nemusíš hru restartovat.
+
+## Plugin není v `tspe list`
+
+Každý plugin potřebuje vlastní složku:
+`bin\win_x64\tspe\<plugin>\<plugin>.dll`. Soubor pluginu položený přímo v
+`bin\win_x64\tspe\` se nenačte a `tspe.log` řekne, kam patří.
+
+## Klávesová zkratka pluginu nic nedělá
+
+Pokud dva pluginy chtějí stejnou kombinaci kláves, druhý ji nedostane. TSPE pak
+nahoře na obrazovce ukáže krátkou červenou zprávu, například
+`Ctrl+Shift+P is already used by 'otherplugin'`. Změň zkratku v nastavení
+jednoho z pluginů, pokud nějaké má, nebo dej vědět jeho autorovi.
+
+## Plugin je vypnut (faulted)
+
+Plugin spadl a TSPE ho vypnulo; hra běžela dál. Log řekne, kde spadl. Pošli
+`tspe.log` a log pluginu jeho autorovi. Až to autor opraví, nahraď soubor nebo
+napiš `tspe load <plugin>`, abys to zkusil znovu.
+
+## Než požádáš o pomoc
+
+Problém se samotným TSPE? Viz [Nahlášení problému](./07-report-a-problem.mdx).
+U pluginu pošli jeho autorovi:
+
+- `tspe.log` a vlastní log pluginu (viz [Log](./03-console-and-log.mdx#log));
+- co vypíše `tspe --version`: verzi TSPE, hru a její verzi;
+- co vypíše `<plugin> --version` pro tento plugin: jeho verzi a SDK TSPE, se
+  kterým byl sestaven, což autorovi řekne, jaký build máš;
+- co ukazuje `tspe list`.

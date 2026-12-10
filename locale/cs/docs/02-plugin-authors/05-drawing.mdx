@@ -1,0 +1,172 @@
+---
+title: Kreslení na obraz hry
+description: Kresli tvary a text přes hru pomocí ImGui nebo přímo pomocí DirectX 11 a přežij změnu velikosti.
+order: 5
+related:
+  - ./03-plugin-with-ui.mdx
+  - ../03-api-reference/02-core.mdx
+  - ../03-api-reference/06-ui.mdx
+---
+
+Přes hru se dá kreslit dvěma způsoby. Začni prvním: pokrývá tvary, čáry,
+obrázky a text a o GPU se starají TSPE a hra.
+
+| | Draw lists ImGui | DirectX 11 |
+| :--- | :--- | :--- |
+| Sestavuj s | `tspe_ui_plugin()` | `tspe_plugin()`, linkuj `d3d11` |
+| Registruj | `ui->on_draw` | `core->on_render` |
+| Spravuješ | Nic na GPU | Své objekty GPU, stav pipeline, změny velikosti |
+| Hodí se pro | Překryvy ve stylu HUD, značky, text | Efekty, které ImGui nakreslit neumí |
+
+## S draw lists ImGui
+
+Draw list ImGui kreslí bez okna. Seznam na pozadí je pod všemi okny ImGui,
+včetně herní konzole, a nad obrazem hry.
+
+```cpp title="overlay.cpp" lineNumbers
+#include "tspe/tspe_ui.h"
+
+static const tspe_ui_v1* ui;
+static tspe_plugin* self;
+
+static void draw(const tspe_frame*, void*) {
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    ImVec2 screen = ImGui::GetIO().DisplaySize;      // ImGui's own coordinates
+    ImVec2 a(screen.x - 240.0f, 40.0f), b(screen.x - 20.0f, 84.0f);
+    dl->AddRectFilled(a, b, IM_COL32(0, 0, 0, 160), 6.0f);
+    dl->AddText(ImVec2(a.x + 12.0f, a.y + 14.0f), IM_COL32(255, 255, 255, 255), "Hello over the game");
+}
+
+// in tspe_plugin_load, after asking for tspe.ui:
+// ui->on_draw(self, draw, nullptr);
+```
+
+Pro polohy používej `ImGui::GetIO().DisplaySize`, ne `width` a `height`
+snímku: ImGui má vlastní souřadnice, které hra škáluje na obrazovku.
+
+`ImGui::GetForegroundDrawList()` místo toho kreslí nad všemi okny ImGui.
+Použij ho pro to, co nesmí být nikdy zakryté, například vodítko při tažení.
+
+## S DirectX 11
+
+`core->on_render` tě zavolá jednou za snímek, těsně předtím, než se zobrazí
+obraz hry, s device, immediate contextem a swap chainem hry. Každý objekt GPU,
+který vytvoříš, je tvůj a context sdílíš se hrou.
+
+```mermaid title="Objekty GPU pluginu pro DirectX 11"
+stateDiagram-v2
+    [*] --> None: tspe_plugin_load
+    None --> Ready: first on_render creates them
+    Ready --> None: on_before_resize releases them
+    Ready --> [*]: tspe_plugin_unload releases them
+```
+
+::::steps
+
+### Vytvoř své objekty v prvním snímku
+
+Device je ve snímku. Vytvoř, co potřebuješ, při prvním kreslení a znovu po
+změně velikosti.
+
+```cpp title="draw.cpp" lineNumbers
+#include <d3d11_1.h>
+#include "tspe/tspe.h"
+
+static const tspe_core_v1* core;
+static tspe_plugin* self;
+static ID3D11RenderTargetView* rtv;  // points at the game's back buffer
+
+static bool create_rtv(const tspe_frame* f) {
+    auto swapchain = (IDXGISwapChain*)f->dx11->swapchain;
+    auto device = (ID3D11Device*)f->dx11->device;
+    ID3D11Texture2D* back = nullptr;
+    if (FAILED(swapchain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&back))) return false;
+    HRESULT hr = device->CreateRenderTargetView(back, nullptr, &rtv);
+    back->Release();
+    return SUCCEEDED(hr);
+}
+
+static void release_rtv() {
+    if (rtv) {
+        rtv->Release();
+        rtv = nullptr;
+    }
+}
+```
+
+### Kresli a nech pipeline tak, jak jsi ji našel
+
+Nejdřív zkontroluj backend. Pak kresli. Vše, co v contextu změníš (render
+targety, viewporty, shadery, buffery, stavy blendu a rasterizeru), je i stav
+hry: obnov ho.
+
+```cpp title="draw.cpp" lineNumbers startLine=25
+static void on_render(const tspe_frame* f, void*) {
+    if (f->backend != TSPE_BACKEND_DX11) return;
+    if (!rtv && !create_rtv(f)) return;
+    auto ctx = (ID3D11DeviceContext*)f->dx11->context;
+
+    // Keep what the game had bound.
+    ID3D11RenderTargetView* old_rtv = nullptr;
+    ID3D11DepthStencilView* old_dsv = nullptr;
+    ctx->OMGetRenderTargets(1, &old_rtv, &old_dsv);
+
+    ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    // ... your draw calls ...
+
+    // Put it back, and release the references the Get call gave you.
+    ctx->OMSetRenderTargets(1, &old_rtv, old_dsv);
+    if (old_rtv) old_rtv->Release();
+    if (old_dsv) old_dsv->Release();
+}
+```
+
+Pokud potřebuješ jen vyplněný obdélník,
+`ID3D11DeviceContext1::ClearView` nemění žádný stav pipeline.
+`examples/hello_plugin` v SDK kreslí svůj čtverec takto.
+
+### Uvolni před změnou velikosti
+
+Když okno mění velikost, back buffery se nahrazují. View, která ještě ukazuje
+na ty staré, změnu velikosti zablokuje. Uvolni v "before"; další snímek je
+vytvoří znovu.
+
+```cpp title="draw.cpp" lineNumbers startLine=44
+static void before_resize(const tspe_frame*, void*) { release_rtv(); }
+
+TSPE_PLUGIN_EXPORT int tspe_plugin_load(const tspe_host* host) {
+    self = host->self;
+    core = (const tspe_core_v1*)host->get_interface(TSPE_CORE_INTERFACE, TSPE_CORE_INTERFACE_V1);
+    if (!core) return 1;
+    core->on_render(self, on_render, nullptr);
+    core->on_before_resize(self, before_resize, nullptr);
+    return 0;
+}
+```
+
+### Uvolni při uvolnění pluginu, kromě ukončení hry
+
+TSPE odstraní tvoje callbacky, ale tvoje objekty GPU jsou tvoje. Když se hra
+ukončuje, tento krok vynech: device tak jako tak zmizí.
+
+```cpp title="draw.cpp" lineNumbers startLine=55
+TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void) {
+    if (!core->game_exiting()) release_rtv();
+}
+```
+
+::::
+
+> [!WARNING] Vše ve snímku patří hře
+> Nikdy nevolej `Release` na device, context nebo swap chain ze snímku a
+> nedrž si je mezi snímky: ber si je ze snímku pokaždé.
+
+Čtyři části výše tvoří jeden `draw.cpp`. Přidej `tspe_plugin_info` a
+`tspe_plugin_query` jako v [tvém prvním pluginu](./02-first-plugin.mdx),
+sestav pomocí `tspe_plugin()` a přilinkuj Direct3D:
+
+```diff title="CMakeLists.txt"
+ add_library(myplugin SHARED draw.cpp)
+ tspe_plugin(myplugin myplugin)
++target_link_libraries(myplugin PRIVATE d3d11)
+```

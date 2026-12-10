@@ -1,0 +1,144 @@
+---
+title: Ladění
+description: Čti logy, znovu načítej během práce, připoj Visual Studio a zjisti, kde plugin spadl.
+order: 7
+related:
+  - ../01-players/03-console-and-log.mdx
+---
+
+## Pracovní cyklus
+
+Plugin jde znovu sestavit a znovu načíst za běhu hry, takže většinu času hru
+vůbec nerestartuješ:
+
+```mermaid title="Upravit, sestavit, znovu načíst"
+flowchart LR
+    A[Upravit kód] --> B[cmake --build build]
+    B --> C[Zkopírovat DLL do tspe\myplugin]
+    C --> D[TSPE načte novou verzi]
+    D --> E[Zkontrolovat konzoli a log]
+    E --> A
+```
+
+TSPE načítá každý plugin z kopie jeho souboru, takže hra tvou DLL nikdy
+nezamkne. Stačí zkopírovat nový soubor; `tspe reload <plugin>` to udělá na
+požádání.
+
+Nech build kopírovat DLL za tebe. Přidej tohle do svého `CMakeLists.txt`, s
+cestou ke své hře:
+
+```cmake title="CMakeLists.txt"
+set(GAME_PLUGIN_DIR "C:/Program Files (x86)/Steam/steamapps/common/American Truck Simulator/bin/win_x64/tspe/myplugin")
+add_custom_command(TARGET myplugin POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${GAME_PLUGIN_DIR}"
+  COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:myplugin> "${GAME_PLUGIN_DIR}")
+```
+
+## Logy
+
+| Log | Co obsahuje |
+| :--- | :--- |
+| `Documents\<game>\.tspe\<id>\<id>.log` | Vše, co tvůj plugin zapíše pomocí `core->log`, na každé úrovni, včetně `TSPE_LOG_DEBUG`. |
+| `Documents\<game>\.tspe\tspe\tspe.log` | TSPE: které pluginy se načetly nebo byly odmítnuty a proč, pády, funkce vypnuté na této verzi hry. |
+| `Documents\<game>\game.log.txt` | Vlastní log hry, se všemi řádky z konzole, i s tvými. |
+
+Piš štědře pomocí `TSPE_LOG_DEBUG`: jde to jen do tvého logu, nikdy do konzole
+hráče.
+
+```cpp
+core->log(self, TSPE_LOG_DEBUG, "profile set, loading stats.ini");
+```
+
+## Když plugin spadne
+
+Když tvůj plugin spadne v callbacku, TSPE ho vypne, vypíše řádek do konzole a
+zapíše podrobnosti do `tspe.log`:
+
+```text title="tspe.log"
+plugin 'myplugin' crashed in its render callback: exception 0xc0000005 at myplugin-3.dll+0x1a2b. The plugin is disabled; it is loaded again when its file changes.
+```
+
+| Část | Význam |
+| :--- | :--- |
+| `its render callback` | Který z tvých callbacků zrovna běžel. |
+| `0xc0000005` | Kód výjimky Windows. `0xc0000005` je narušení přístupu: špatný ukazatel. |
+| `myplugin-3.dll` | Kopie tvé DLL, kterou TSPE načetlo. Číslo se mění s každým načtením. |
+| `+0x1a2b` | Místo v tvé DLL, počítáno od jejího začátku. |
+
+Abys viděl řádek ve svém kódu, spusť to znovu pod debuggerem (níže): zastaví
+se při pádu.
+
+## Připojení Visual Studia
+
+::::steps
+
+### Sestav s ladicími informacemi
+
+Sestav v `RelWithDebInfo` (optimalizováno, s `.pdb`) nebo v `Debug`:
+
+```bat
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build
+```
+
+DLL si pamatuje, kde je její `.pdb`, takže ho Visual Studio najde, i když TSPE
+načítá kopii DLL.
+
+### Připoj se ke hře
+
+Když hra běží, ve Visual Studiu: **Debug** > **Attach to Process**
+(Ladit > Připojit k procesu, :kbd[Ctrl + Alt + P]) a vyber `amtrucks.exe`
+nebo `eurotrucks2.exe`.
+
+### Zastav se při pádech
+
+TSPE zachytí pád v tvém pluginu, aby hra běžela dál, což ho skryje i před
+debuggerem. Řekni Visual Studiu, ať se zastaví hned: otevři **Debug** >
+**Windows** > **Exception Settings** (:kbd[Ctrl + Alt + E]), rozbal
+**Win32 Exceptions** a zaškrtni **Access violation** (`0xc0000005`).
+
+### Nastav zarážky
+
+Otevři svůj zdrojový soubor a nastav zarážky jako obvykle. Po znovunačtení
+TSPE načte novou kopii a Visual Studio znovu načte její symboly.
+
+::::
+
+> [!WARNING] Hra se s debuggerem pozastaví
+> Dokud Visual Studio drží hru na zarážce, hra stojí. Stiskni :kbd[F5], aby
+> pokračovala.
+
+:::accordion
+
+### Můj plugin není v `tspe list`
+
+Zkontroluj, že soubor je `bin\win_x64\tspe\<id>\<id>.dll`: ve vlastní složce,
+ne přímo v `tspe\` a ne v `bin\win_x64\plugins\`. Pak vyhledej jeho jméno v
+`tspe.log`, který řekne, kam patří špatně umístěná DLL.
+
+### Moje klávesová zkratka nic nedělá
+
+`hotkey_set` nebo `add_hotkey` vrátily `0`: tuto kombinaci má jiný plugin,
+nebo klávesa píše text a potřebuje Ctrl nebo Alt. TSPE ukáže důvod na
+obrazovce a v `tspe.log`; s `hotkey_set` ho ukáže i tvoje
+[`hotkey_field`](../03-api-reference/06-ui.mdx#hotkey_field) a hráč tam může
+vybrat jinou klávesu. Viz
+[`add_hotkey`](../03-api-reference/03-input.mdx#add_hotkey).
+
+### Můj plugin je odmítnut
+
+`tspe list` ukáže krátký důvod, `tspe.log` celý. Viz
+[Řešení problémů](../01-players/06-troubleshooting.mdx#plugin-je-odmítnut).
+
+### Můj příkaz konzole nic nedělá
+
+`add_command` vrací `0`, když je jméno neplatné nebo ho tvůj plugin už
+používá. Zapiš výsledek do logu. Na verzi hry, kde konzole není dostupná,
+`console->available()` vrací `0`.
+
+### Moje okno nedostává myš
+
+Hra předává myš svému ImGui jen tehdy, když je aktivní zachycení. Viz
+[Plugin s oknem](./03-plugin-with-ui.mdx#jak-to-funguje).
+
+:::

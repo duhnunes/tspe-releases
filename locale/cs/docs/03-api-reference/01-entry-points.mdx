@@ -1,0 +1,127 @@
+---
+title: Vstupní body
+description: Tři exporty pluginu, tspe_plugin_info, tspe_host a jak získat rozhraní.
+order: 1
+---
+
+Hlavička: `tspe/tspe.h`. Každá struktura začíná `struct_size`; jak se používá,
+viz [Verze](../02-plugin-authors/09-versions.mdx).
+
+## Pravidla pro každou funkci
+
+- **Hlavní vlákno.** Volej TSPE z `tspe_plugin_load`, `tspe_plugin_unload` nebo
+  z callbacku, které všechny běží v hlavním vlákně hry. Funkce, která funguje i
+  z tvých vlastních vláken, to uvádí; dnes je to jen
+  [`core->log`](./02-core.mdx#log). Zavolaná z jiného vlákna funkce odmítne
+  (vrátí `0` nebo nic neudělá) a napíše důvod do tvého logu.
+- **UTF-8.** Každý řetězec, dovnitř i ven, je v UTF-8.
+- **Řetězce, které TSPE vrací,** zůstávají platné, dokud se tvůj plugin
+  neuvolní, pokud funkce neříká jinak. Řetězce, které předáš TSPE, se kopírují.
+
+## Exporty
+
+Plugin exportuje tyto tři funkce. `TSPE_PLUGIN_EXPORT` je deklaruje s C
+linkováním a `__declspec(dllexport)`.
+
+### tspe_plugin_query
+
+```c
+TSPE_PLUGIN_EXPORT const tspe_plugin_info* tspe_plugin_query(void);
+```
+
+Popisuje plugin. Volá se před `tspe_plugin_load` a může se volat i bez načtení
+pluginu: žádné vedlejší účinky. Vrať ukazatel na statické úložiště.
+
+### tspe_plugin_load
+
+```c
+TSPE_PLUGIN_EXPORT int tspe_plugin_load(const tspe_host* host);
+```
+
+Spouští plugin: tady si vyžádej rozhraní a zaregistruj callbacky. Při úspěchu
+vrať `0`; cokoli jiného znamená, že se plugin nespustil: TSPE odstraní, co
+zaregistroval, zapíše hodnotu do logu a ukáže plugin jako `refused`.
+`tspe_plugin_unload` se pak nevolá, takže před návratem uvolni, co jsi sám
+vytvořil.
+
+### tspe_plugin_unload
+
+```c
+TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void);
+```
+
+Zastavuje plugin. Zastav svá vlastní vlákna, počkej na ně a uvolni, co jsi sám
+vytvořil. TSPE pak odstraní vše, co plugin zaregistroval, a uvolní DLL. Volá se
+i při ukončení hry: viz [`game_exiting`](./02-core.mdx#game_exiting).
+
+## tspe_plugin_info
+
+```c
+typedef struct tspe_plugin_info {
+    uint32_t struct_size;
+    const char* id;
+    const char* name;
+    uint32_t version;
+    uint32_t min_tspe_version;
+    int32_t priority;
+} tspe_plugin_info;
+```
+
+| Pole | Význam |
+| :--- | :--- |
+| `struct_size` | `sizeof(tspe_plugin_info)`. |
+| `id` | Jedinečné ID: 1-63 písmen, číslic, `_`, `-`, `.`; nerozlišují se velká a malá písmena. DLL se musí jmenovat `<id>.dll`. Rezervovaná ID viz [ID pluginu](../02-plugin-authors/08-conventions.mdx#id-pluginu). |
+| `name` | Zobrazované jméno. |
+| `version` | Verze pluginu, `TSPE_MAKE_VERSION(...)`. |
+| `min_tspe_version` | Nejstarší TSPE, na kterém plugin běží, obvykle `TSPE_VERSION`. |
+| `priority` | Pořadí volání: nižší jde první; při shodě podle ID. `0` je dobrá výchozí hodnota. |
+
+## tspe_host
+
+```c
+typedef struct tspe_host {
+    uint32_t struct_size;
+    uint32_t tspe_version;
+    tspe_plugin* self;
+    const void* (*get_interface)(const char* name, uint32_t version);
+} tspe_host;
+```
+
+| Pole | Význam |
+| :--- | :--- |
+| `tspe_version` | Verze běžícího TSPE. |
+| `self` | Handle tohoto pluginu. Předávej ho každému volání API, které bere `tspe_plugin*`. |
+| `get_interface` | Vrací tabulku rozhraní, nebo `NULL`, pokud toto TSPE tuto verzi rozhraní nemá. Tabulka zůstává platná, dokud se tvůj plugin neuvolní. |
+
+### Rozhraní
+
+| Jméno | Verze | Tabulka | Stránka |
+| :--- | :--- | :--- | :--- |
+| `TSPE_CORE_INTERFACE` (`"tspe.core"`) | `TSPE_CORE_INTERFACE_V1` | `tspe_core_v1` | [Core](./02-core.mdx) |
+| `TSPE_INPUT_INTERFACE` (`"tspe.input"`) | `TSPE_INPUT_INTERFACE_V1` | `tspe_input_v1` | [Input](./03-input.mdx) |
+| `TSPE_CONSOLE_INTERFACE` (`"tspe.console"`) | `TSPE_CONSOLE_INTERFACE_V1` | `tspe_console_v1` | [Console](./04-console.mdx) |
+| `TSPE_PROFILE_INTERFACE` (`"tspe.profile"`) | `TSPE_PROFILE_INTERFACE_V1` | `tspe_profile_v1` | [Profile](./05-profile.mdx) |
+| `TSPE_UI_INTERFACE` (`"tspe.ui"`) | `TSPE_UI_INTERFACE_V1` | `tspe_ui_v1` | [UI](./06-ui.mdx) |
+
+```c
+const tspe_core_v1* core =
+    (const tspe_core_v1*)host->get_interface(TSPE_CORE_INTERFACE, TSPE_CORE_INTERFACE_V1);
+```
+
+Jména začínající na `tspe.` patří samotnému TSPE.
+
+## Společné typy
+
+| Typ | Význam |
+| :--- | :--- |
+| `tspe_plugin` | Neprůhledný: jeden pro každý načtený plugin. |
+| `tspe_handle` | Registrace (`uint64_t`). `0` znamená, že selhala. Jednu odstraníš dřív pomocí [`unregister`](./02-core.mdx#unregister); zbytek TSPE odstraní při uvolnění pluginu. |
+| `tspe_log_level` | `TSPE_LOG_DEBUG` (0), `TSPE_LOG_INFO` (1), `TSPE_LOG_WARNING` (2), `TSPE_LOG_ERROR` (3). |
+
+## Makra verzí
+
+| Makro | Význam |
+| :--- | :--- |
+| `TSPE_MAKE_VERSION(major, minor, patch)` | Zabalí verzi do `uint32_t`. |
+| `TSPE_VERSION_MAJOR(v)`, `TSPE_VERSION_MINOR(v)`, `TSPE_VERSION_PATCH(v)` | Rozbalí ji. |
+| `TSPE_VERSION` | Verze TSPE, kterou popisují hlavičky. |

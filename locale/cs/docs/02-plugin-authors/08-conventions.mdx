@@ -1,0 +1,138 @@
+---
+title: Konvence
+description: ID pluginu, kam patří soubory a data pluginu, logování, příkazy konzole a co distribuuješ.
+order: 8
+---
+
+## ID pluginu
+
+ID pojmenovává vše, co patří tvému pluginu: jeho DLL, složky, log a příkazy
+konzole.
+
+- 1 až 63 znaků: písmena, číslice, `_`, `-` a `.`. Při porovnávání se
+  nerozlišují velká a malá písmena.
+- Jméno souboru DLL je ID: `<id>.dll`.
+- **Rezervované:** `tspe`, cokoli začínající na `tspe_`, `clear` a jakékoli
+  jméno, které už herní konzole má (její příkazy a nastavení, například
+  `warp`). Plugin s takovým ID je odmítnut, protože jeho příkazy konzole by se
+  psaly jako `<id> ...` a to konzole už předává hře.
+- Dva pluginy se stejným ID: nenačte se ani jeden, dokud se jeden neodstraní.
+
+> [!WARNING] Aktualizace hry ti může vzít ID
+> TSPE kontroluje ID proti konzoli běžící hry, ne proti pevnému seznamu. Pokud
+> budoucí verze hry přidá příkaz nebo nastavení s ID tvého pluginu, TSPE plugin
+> na této verzi odmítne a jediným řešením je nové vydání s jiným ID.
+> Výrazné ID jako `nightfog` bude obsazeno mnohem méně pravděpodobně než
+> běžné slovo jako `weather`, `camera` nebo `traffic`.
+
+### Jak vybrat ID
+
+Hráč vidí tvoje ID víc než jakékoli jiné jméno: je to složka, kterou instaluje,
+složka, kterou otevírá, když hledá tvůj log, a první slovo každého příkazu,
+který píše (`<id> <command>`). Takže:
+
+- **Drž ho krátké, malými písmeny a snadno napsatelné.** `nightfog` se v
+  konzoli napíše rychleji než `Night_Fog-v2.Beta`. Konzole nerozlišuje velká a
+  malá písmena, ale jména tvých složek ukazují ID tak, jak jsi ho napsal.
+- **Vynech slovo "plugin".** Vše, co TSPE načítá, je plugin, takže to slovo nic
+  nepřidává: `nightfog`, ne `NightFogPlugin`.
+- **Ať je nepravděpodobné, že se střetne s ID jiného pluginu.**
+- **Drž ho po celý život pluginu.** Jeho změna přesune data hráče do nové
+  složky.
+
+To jsou doporučení; TSPE vynucuje jen pravidla výše.
+
+## Kam co patří
+
+| Co | Kde | Získáš pomocí |
+| :--- | :--- | :--- |
+| Plugin | `<game>\bin\win_x64\tspe\<id>\<id>.dll` | |
+| Soubory, které distribuuješ | Stejná složka, `<game>\bin\win_x64\tspe\<id>\` | `core->install_dir()` (jen ke čtení) |
+| Data, která plugin zapisuje | `Documents\<game>\.tspe\<id>\` | `core->data_dir()` |
+| Log pluginu | `Documents\<game>\.tspe\<id>\<id>.log` | `core->log()` |
+| Data pro každý profil hráče | `Documents\<game>\.tspe\<id>\profiles\<profile folder>\` | `tspe_profile.data_dir` |
+
+- Tvoje složka patří jen tobě: tvoje DLL, pomocné DLL, písma, konfigurace a
+  assety tam patří všechny, pojmenované, jak chceš. `tspe\tspe\` patří
+  samotnému TSPE.
+
+```folder title="bin\win_x64\tspe"
+tspe/
+  tspe/
+    tspe_ui.dll
+  myplugin/
+    myplugin.dll
+    helper.dll
+    fonts/
+      title.ttf
+    icons.png
+  otherplugin/
+    otherplugin.dll
+```
+
+- **Pomocné DLL**, které tvůj plugin importuje, se při načítání najdou v tvé
+  složce, takže dva pluginy mohou distribuovat různé verze stejné pomocné DLL.
+  DLL, kterou načteš později sám (`LoadLibrary`, delay-load), ne: sestav její
+  úplnou cestu z [`install_dir`](../03-api-reference/02-core.mdx#install_dir).
+
+- Co patří do `data_dir` a jak to zapisovat, najdeš v
+  [Ukládání nastavení a dat](./04-saving-data.mdx).
+- Instalační složku ber jako jen ke čtení. Nastavení a vše, co plugin
+  zapisuje, patří do `data_dir`, která se vytvoří při prvním použití.
+- **Nikdy nezapisuj do složek hry ani do profilů hráče.** Rozhraní profilu ti
+  dává složky profilů hry, abys je mohl číst; nikdy ti nedává svolení do nich
+  zapisovat.
+
+## Vlákna
+
+Každý callback běží v hlavním vlákně hry. Pokud spustíš vlákno, zastav ho a
+počkej na něj v `tspe_plugin_unload`: po tomto volání se DLL uvolní a vlákno,
+které ještě běží, by hru shodilo.
+
+Volej TSPE jen z hlavního vlákna: v `tspe_plugin_load`, `tspe_plugin_unload`
+nebo v callbacku. Jedinou výjimkou je `core->log`, který funguje z jakéhokoli
+vlákna. Funkce zavolaná z jiného vlákna odmítne a napíše to do tvého logu.
+
+## Logování
+
+- `core->log()` zapisuje do tvého vlastního souboru logu. Používej ho
+  vydatně: je to to, co ty a tvoji hráči čtete, když se něco pokazí. Funguje
+  z jakéhokoli vlákna.
+- `console->print()` zapisuje do herní konzole, s `[<id>]` na začátku.
+  Používej ho pro to, co má hráč vidět. `TSPE_LOG_DEBUG` se do konzole nikdy
+  nedostane, jen do tvého logu.
+
+## Příkazy konzole
+
+Hráč píše `<id> <command> [arguments]`. Dej každému příkazu krátký řádek
+`help` s jeho argumenty: TSPE ho ukáže u `<id>` a `<id> <command> --help` a
+na tyto dva odpovídá samo.
+
+## Když se hra ukončuje
+
+`tspe_plugin_unload` se volá i při zavírání hry. `core->game_exiting()` pak
+vrací `1`: ulož, co potřebuješ, a úklid GPU vynech.
+
+## Soubory, které distribuuješ
+
+- **Distribuuj jen své vlastní soubory.** Nikdy nepřibaluj `winmm.dll`,
+  `tspe.dll` ani `tspe_ui.dll`: starší kopie by nahradila TSPE hráče a může
+  zabránit načtení jiných pluginů. Podmínky TSPE nedovolují ho dál šířit.
+- **Místo toho odkazuj na oficiální web**:
+  [tspe.duhnunes.dev](https://tspe.duhnunes.dev).
+- **Licence toho, co distribuuješ, si musíš ověřit sám.** Písmo nebo obrázek,
+  které dodáváš se svým pluginem, to musí dovolovat.
+
+Řádek s požadavky pro stránku tvého pluginu:
+
+```md
+Vyžaduje TSPE 1.0 nebo novější: https://tspe.duhnunes.dev
+```
+
+Uveď `min_tspe_version` svého pluginu. Viz [Verze](./09-versions.mdx).
+
+## Licence SDK
+
+SDK (hlavičky, příklady, soubory pro sestavení) je pod licencí MIT: používej ho
+v otevřených i uzavřených pluginech. Tvůj plugin je tvůj. Samotné TSPE není
+součástí SDK a má vlastní podmínky.

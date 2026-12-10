@@ -1,0 +1,176 @@
+---
+title: Console
+description: tspe.console — příkazy v herní konzoli, zápis do ní, spouštění příkazů, čtení nastavení hry.
+order: 4
+related:
+  - ../02-plugin-authors/06-language-and-units.mdx
+---
+
+```c
+const tspe_console_v1* console =
+    (const tspe_console_v1*)host->get_interface(TSPE_CONSOLE_INTERFACE, TSPE_CONSOLE_INTERFACE_V1);
+```
+
+Každá funkce zde běží jen v hlavním vlákně.
+
+### available
+
+```c
+int (*available)(void);
+```
+
+`1`, pokud funkce konzole na této verzi hry fungují. Aktualizace hry je může
+znepřístupnit, dokud se TSPE neaktualizuje; plugin by se měl spustit i bez
+nich.
+
+```cpp
+if (console && !console->available())
+    core->log(self, TSPE_LOG_WARNING, "console commands are not available on this game version");
+```
+
+## Příkazy
+
+### add_command
+
+```c
+tspe_handle (*add_command)(tspe_plugin* plugin, const char* name, const char* help, tspe_command_fn fn, void* user);
+typedef void (*tspe_command_fn)(const tspe_command_event* event, void* user);
+```
+
+Přidá příkaz konzole `<plugin id> <name>`. Oba řetězce se kopírují. Vrací `0`,
+pokud je jméno neplatné nebo ho plugin už má.
+
+| Argument | Význam |
+| :--- | :--- |
+| `name` | 1 až 32 písmen, číslic, `_`, `-`, `.`; nerozlišují se velká a malá písmena. |
+| `help` | Krátký řádek, obvykle argumenty a co příkaz dělá. Může být `NULL`. |
+
+Hráč píše `<plugin id> <name> [arguments]`, například `myplugin speed 80`.
+Protože ID začíná každý příkaz, drž ho krátké a snadno napsatelné: viz
+[Jak vybrat ID](../02-plugin-authors/08-conventions.mdx#jak-vybrat-id).
+`fn` běží v hlavním vlákně, uvnitř zpracování příkazů konzole, a dostane
+`tspe_command_event`:
+
+| Pole | Význam |
+| :--- | :--- |
+| `name` | Příkaz, jak byl zaregistrován. |
+| `args` | Zbytek řádku, bez okolních mezer; `""`, když nic. |
+
+Na nápovědu odpovídá TSPE samo: samotné `<plugin id>` (nebo
+`<plugin id> --help`) vypíše příkazy pluginu s jejich nápovědou a
+`<plugin id> <name> --help` ukáže nápovědu tohoto příkazu, aniž by ho volalo.
+
+```cpp title="myplugin speed <km/h>"
+#include <cstdlib>
+
+static int limit = 80;
+
+static void cmd_speed(const tspe_command_event* e, void*) {
+    char line[64];
+    if (*e->args) limit = std::atoi(e->args);
+    snprintf(line, sizeof(line), "speed limit: %d km/h", limit);
+    console->print(self, TSPE_LOG_INFO, line);
+}
+
+// in tspe_plugin_load:
+if (!console->add_command(self, "speed", "[km/h]  show or set the speed limit", cmd_speed, nullptr))
+    core->log(self, TSPE_LOG_ERROR, "could not add the speed command");
+```
+
+Napsání `myplugin speed 90` ukáže:
+
+```text title="Herní konzole"
+[myplugin] speed limit: 90 km/h
+```
+
+Hra má vždy přednost: pokud má hra příkaz nebo nastavení se stejným jménem jako
+ID pluginu, spustí se to herní. TSPE takový plugin při načtení odmítne.
+
+### print
+
+```c
+void (*print)(tspe_plugin* plugin, int level, const char* text);
+```
+
+Zapíše řádek do herní konzole a do `game.log.txt`, s předponou
+`[<plugin id>]`, s vlastními úrovněmi hry. Funguje i z `tspe_plugin_load`, i
+když se plugin pak odmítne načíst: řádky zapsané dřív, než herní konzole
+existuje, počkají a objeví se v ní popořadě, když se hra spustí.
+
+| `level` | Zobrazení |
+| :--- | :--- |
+| `TSPE_LOG_INFO` | V normální barvě. |
+| `TSPE_LOG_WARNING`, `TSPE_LOG_ERROR` | Také ve filtru "Errors & Warnings" konzole; `game.log.txt` je označí `<WARNING>` a `<ERROR>`. |
+| `TSPE_LOG_DEBUG` | Jen ve vlastním logu pluginu, nikdy v konzoli. |
+
+```cpp
+console->print(self, TSPE_LOG_INFO, "profile loaded");
+console->print(self, TSPE_LOG_WARNING, "settings.ini had a bad value; using the default");
+```
+
+Konzoli nech pro to, co má hráč vidět; podrobnosti piš do svého logu pomocí
+[`core->log`](./02-core.mdx#log).
+
+### execute
+
+```c
+int (*execute)(tspe_plugin* plugin, const char* line);
+```
+
+Spustí řádek konzole přesně tak, jako by ho napsal hráč: příkazy hry,
+`tspe ...` a příkazy jiných pluginů. Řádek má nejvýš 1000 znaků.
+
+| Vrací | Význam |
+| :--- | :--- |
+| `TSPE_CONSOLE_ACCEPTED` (1) | Příkaz existuje a spustil se. |
+| `TSPE_CONSOLE_UNKNOWN` (2) | Takový příkaz neexistuje. |
+| `TSPE_CONSOLE_FAILED` (0) | Nespuštěno: nedostupné na této verzi hry, řádek je prázdný nebo příliš dlouhý, hra ho odmítla, nebo selhal. |
+
+Porovnávej se jmény, ne s čísly.
+
+```cpp
+// warp is one of the game's console commands.
+int r = console->execute(self, "warp 1");
+if (r != TSPE_CONSOLE_ACCEPTED) core->log(self, TSPE_LOG_WARNING, "warp did not run");
+```
+
+## Nastavení hry
+
+### get_variable
+
+```c
+int (*get_variable)(tspe_plugin* plugin, const char* name, char* out, uint32_t out_size);
+```
+
+Přečte jedno z nastavení hry (její proměnné konzole) tak, jak ho ukazuje
+konzole, aniž by cokoli spouštěl. Zapíše hodnotu jako text do `out` a vrátí
+potřebnou velikost, včetně koncové nuly:
+
+| Vrací | Význam |
+| :--- | :--- |
+| `0` | Takové nastavení neexistuje, nebo nastavení nejde na této verzi hry číst. |
+| `1` až `out_size` | Celá hodnota je v `out`. |
+| Víc než `out_size` | Hodnota byla oříznuta, aby se vešla. Zavolej znovu s bufferem této velikosti. |
+
+Hodnoty mají nejvýš 256 znaků, takže buffer o 257 bajtech vždy pojme celou
+hodnotu.
+
+Hodnoty se za běhu hry mění (nastavení hráče a nastavení profilu, když se
+profil aktivuje), takže je čti, když je potřebuješ, ne jen jednou.
+
+| Nastavení | Co to je |
+| :--- | :--- |
+| `g_lang` | Jazyk hry: `en_us`, `pt_br`, `de_de`, ... |
+| `g_mph`, `g_pounds`, `g_psi`, `g_gallon`, `g_mpg`, `g_fahrenheit`, `g_currency`, `g_clock_24` | Ostatní regionální nastavení. |
+
+Napsání jména nastavení do herní konzole ukáže jeho hodnotu.
+
+```cpp
+char lang[32];
+int n = console->get_variable(self, "g_lang", lang, sizeof(lang));
+if (n > 0 && n <= (int)sizeof(lang)) {
+    // lang is "en_us", "pt_br", ...
+}
+```
+
+Návod: [Jazyk a jednotky](../02-plugin-authors/06-language-and-units.mdx).

@@ -1,0 +1,30 @@
+---
+title: Omezení
+description: Co TSPE zatím nepodporuje a co se stane po aktualizaci hry.
+order: 5
+---
+
+## Jen DirectX 11
+
+TSPE funguje s výchozím rendererem hry, DirectX 11. S jakýmkoli jiným
+rendererem pluginy TSPE nefungují. Pokud jsi změnil renderer v možnostech
+spuštění hry, tu možnost odstraň, abys je mohl používat.
+
+## Windows, 64 bitů
+
+TSPE běží tam, kde běží hra ve Windows, 64bitově. Jiné systémy nejsou
+podporované.
+
+## Po aktualizaci hry
+
+Aktualizace hry může některé funkce TSPE znepřístupnit, dokud se TSPE
+neaktualizuje. Vypnou se pak jen tyto funkce a TSPE v logu napíše které;
+zbytek TSPE a tvoje pluginy běží dál. Plugin, který potřebuje vypnutou funkci,
+toho může mezitím dělat méně.
+
+## Plugin může hru přesto shodit
+
+TSPE vypne plugin, který spadne ve vlastním kódu, a hra běží dál. Nedokáže ale
+napravit škodu, kterou plugin způsobil před pádem, takže vadný plugin může hru
+přesto shodit později. Pokud hra padá s nainstalovanými pluginy, zkus to znovu
+vždy jen s jedním pluginem, abys zjistil, který to je.

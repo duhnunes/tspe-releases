@@ -1,0 +1,215 @@
+---
+title: Ukládání nastavení a dat
+description: Ukládej nastavení pluginu do jeho vlastní složky, ukládej je bezpečně a drž data pro každý profil hráče.
+order: 4
+prerequisites:
+  - ./02-first-plugin.mdx
+related:
+  - ../03-api-reference/02-core.mdx
+  - ../03-api-reference/05-profile.mdx
+---
+
+Každý plugin dostane vlastní složku v Dokumentech hráče a další pro každý herní
+profil. TSPE je vytvoří; plugin v nich čte a zapisuje obyčejné soubory.
+
+```folder title="Documents\American Truck Simulator\.tspe"
+.tspe/
+  tspe/
+    tspe.log
+  myplugin/
+    myplugin.log
+    settings.ini
+    profiles/
+      <profile folder>/
+        stats.ini
+```
+
+| Složka | Získáš pomocí | K čemu |
+| :--- | :--- | :--- |
+| `.tspe\<id>\` | `core->data_dir(self)` | Nastavení a data, která jsou stejná pro všechny profily. |
+| `.tspe\<id>\profiles\<profile folder>\` | `tspe_profile.data_dir` | Data, která patří jednomu profilu hráče. |
+
+> [!DANGER] Nikdy nezapisuj do složek hry
+> Rozhraní profilu ti dává i vlastní složky profilů hry (`game_dir`,
+> `game_local_dir`), abys je mohl číst. Nikdy do nich nezapisuj: obsahují
+> uložené pozice a nastavení hráče.
+
+## Cesty jsou v UTF-8
+
+TSPE dává každou cestu v UTF-8. Ve Windows se cesta typu `char` předaná do
+`fopen` nebo `std::ifstream` místo toho čte v kódové stránce systému, takže
+hráč, jehož cesta k Dokumentům obsahuje diakritiku
+(`C:\Users\João\Documents`), by dostal "soubor nenalezen". Převeď cesty od TSPE
+na `std::filesystem::path` přes `char8_t`:
+
+```cpp title="paths.h"
+#include <filesystem>
+
+namespace fs = std::filesystem;
+
+// TSPE's strings are UTF-8; this keeps every character on Windows.
+inline fs::path utf8_path(const char* utf8) {
+    return fs::path(reinterpret_cast<const char8_t*>(utf8));
+}
+```
+
+`std::ifstream` a `std::ofstream` přijímají `fs::path` a otevřou ho s úplným
+jménem v Unicode.
+
+## Nastavení celého pluginu
+
+::::steps
+
+### Popiš nastavení
+
+Drž je ve struktuře s jejich výchozími hodnotami:
+
+```cpp
+struct Settings {
+    bool enabled = true;
+    float opacity = 0.8f;
+};
+static Settings settings;
+
+static fs::path settings_file() {
+    return utf8_path(core->data_dir(self)) / "settings.ini";  // the folder is created on first call
+}
+```
+
+### Načti je při startu
+
+Čti řádky `key=value` a pro vše, co chybí nebo je špatně, ponech výchozí
+hodnotu. Chybějící soubor je normální: je to první spuštění.
+
+```cpp lineNumbers
+#include <cstdlib>
+#include <fstream>
+#include <string>
+
+static void load_settings() {
+    settings = Settings{};
+    std::ifstream in(settings_file());
+    std::string line;
+    while (std::getline(in, line)) {
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = line.substr(0, eq), value = line.substr(eq + 1);
+        if (key == "enabled") settings.enabled = value == "1";
+        else if (key == "opacity") settings.opacity = std::strtof(value.c_str(), nullptr);
+    }
+}
+```
+
+`std::strtof` vrací pro neplatný text `0` místo vyhození výjimky. Výjimka,
+která opustí tvůj callback, je pád a TSPE plugin vypne.
+
+### Ukládej je bezpečně
+
+Zapiš nový soubor vedle starého a pak starý nahraď v jednom kroku. Pokud se hra
+zavře uprostřed zápisu, stará nastavení tam pořád jsou.
+
+```cpp lineNumbers
+static void save_settings() {
+    fs::path file = settings_file();
+    fs::path tmp = file;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::trunc);
+        out << "enabled=" << (settings.enabled ? 1 : 0) << '\n';
+        out << "opacity=" << settings.opacity << '\n';
+        if (!out) {
+            core->log(self, TSPE_LOG_ERROR, "could not write settings.ini");
+            return;
+        }
+    }
+    std::error_code ec;
+    fs::rename(tmp, file, ec);  // replaces settings.ini
+    if (ec) core->log(self, TSPE_LOG_ERROR, "could not replace settings.ini");
+}
+```
+
+### Ukládej je, když se změní, a při uvolnění
+
+Ulož, když hráč něco změní (zavření tvého okna je dobrá chvíle), a znovu v
+`tspe_plugin_unload`. Ta se volá i při ukončení hry:
+
+```cpp
+TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void) {
+    save_settings();
+    if (!core->game_exiting()) {
+        // release GPU objects here; at exit, skip it
+    }
+}
+```
+
+::::
+
+## Data pro každý profil
+
+Data, která patří profilu hráče, například statistiky kariéry, patří do složky
+tohoto profilu. Hra aktivuje profil na úvodní obrazovce (naposledy použitý) a
+znovu, když si hráč vybere jiný.
+
+```mermaid title="Když se profil změní"
+sequenceDiagram
+    participant Game as Hra
+    participant TSPE
+    participant Plugin
+    Game->>TSPE: hráč vybere profil
+    TSPE->>Plugin: on_profile(profile)
+    Plugin->>Plugin: uloží data předchozího profilu
+    Plugin->>Plugin: načte data z profile->data_dir
+```
+
+```cpp lineNumbers
+static const tspe_profile_v1* profiles;
+static fs::path profile_dir;  // empty until the game sets a profile
+static int trips;             // what this plugin keeps per profile
+
+static void save_profile_data() {
+    std::ofstream out(profile_dir / "stats.ini", std::ios::trunc);
+    out << "trips=" << trips << '\n';
+}
+
+static void load_profile_data() {
+    trips = 0;
+    std::ifstream in(profile_dir / "stats.ini");
+    std::string line;
+    if (std::getline(in, line) && line.rfind("trips=", 0) == 0) trips = std::atoi(line.c_str() + 6);
+}
+
+static void use_profile(const tspe_profile* profile) {
+    if (!profile_dir.empty()) save_profile_data();  // the profile we leave
+    profile_dir = utf8_path(profile->data_dir);    // created by TSPE
+    load_profile_data();
+}
+
+static void on_profile(const tspe_profile* profile, void*) { use_profile(profile); }
+```
+
+V `tspe_plugin_load` zaregistruj callback a zeptej se i na aktivní profil:
+plugin načtený poté, co hra aktivovala profil (například při znovunačtení),
+pro něj zavolán není.
+
+```cpp
+profiles = (const tspe_profile_v1*)host->get_interface(TSPE_PROFILE_INTERFACE, TSPE_PROFILE_INTERFACE_V1);
+if (profiles) {
+    profiles->on_profile(self, on_profile, nullptr);
+    tspe_profile now = {sizeof(tspe_profile)};
+    if (profiles->current(self, &now)) use_profile(&now);
+}
+```
+
+A ulož v `tspe_plugin_unload`:
+
+```cpp
+if (!profile_dir.empty()) save_profile_data();
+```
+
+> [!NOTE]
+> `on_profile` se volá i tehdy, když hra znovu aktivuje stejný profil. Kód výše
+> pak uloží a načte stejnou složku, což nevadí.
+
+> [!TIP] Stejný profil, dva počítače
+> Se Steam Cloud hra synchronizuje profil, ale ne složku TSPE: data pluginů
+> profilu zůstávají na počítači, kde byla zapsána.

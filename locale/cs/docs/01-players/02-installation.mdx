@@ -1,0 +1,110 @@
+---
+title: Instalace
+description: Požadavky, instalace TSPE, jiný winmm.dll a instalace pluginů TSPE.
+order: 2
+---
+
+## Požadavky
+
+- **American Truck Simulator** nebo **Euro Truck Simulator 2**, 64bitový, ve Windows.
+- Renderer **DirectX 11**, výchozí renderer hry. Viz
+  [Omezení](./05-limitations.mdx).
+
+## Nainstaluj
+
+::::steps
+
+### Zavři hru
+
+TSPE se načítá při spuštění hry.
+
+### Otevři složku bin\win_x64 hry
+
+Ve Steamu: klikni pravým tlačítkem na hru, pak **Spravovat** >
+**Procházet místní soubory** a otevři `bin\win_x64`.
+
+### Už tam je winmm.dll?
+
+Pokud složka už obsahuje `winmm.dll`, dal ho tam jiný plugin. Nejdřív ho
+přejmenuj na `winmm_chain.dll`. TSPE ho načte, takže ten plugin bude dál
+fungovat. Viz [Jiný winmm.dll](#jiný-winmmdll).
+
+### Rozbal tam TSPE
+
+Rozbal archiv TSPE do `bin\win_x64`. Dostaneš:
+
+```folder title="bin\win_x64"
+win_x64/
+  amtrucks.exe
+  winmm.dll
+  tspe.dll
+  tspe/
+    tspe/
+      tspe_ui.dll
+```
+
+`amtrucks.exe` je hra (`eurotrucks2.exe` v Euro Truck Simulator 2): soubory
+TSPE patří vedle něj.
+
+### Spusť hru
+
+V hlavním menu hry ukáže TSPE vlevo dole svou verzi a kolik pluginů načetlo:
+
+```text
+TSPE 1.0.0 | 2 plugins loaded
+```
+
+Pokud to vidíš, TSPE běží. Pokud se některé pluginy nenačetly, řádek přidá
+červeně `| 1 not loaded (tspe list)`: viz
+[Konzole a log](./03-console-and-log.mdx).
+
+::::
+
+## Instalace pluginu TSPE
+
+Každý plugin nainstaluj tak, jak říká jeho stránka. Každý plugin TSPE má ve
+složce `tspe` vlastní složku pojmenovanou podle pluginu, se souborem pluginu a
+vším, co k němu patří:
+
+```folder title="bin\win_x64\tspe"
+tspe/
+  tspe/
+    tspe_ui.dll
+  someplugin/
+    someplugin.dll
+    someplugin.ini
+    fonts/
+```
+
+Vnitřní složka `tspe` patří samotnému TSPE. Soubor pluginu položený přímo v
+`tspe`, mimo vlastní složku, se nenačte: log TSPE řekne, kam patří.
+
+> [!WARNING]
+> Plugin nikdy nepotřebuje vlastní kopii `winmm.dll`, `tspe.dll` ani
+> `tspe_ui.dll`. Pokud je archiv pluginu obsahuje, tyto soubory nekopíruj:
+> starší kopie by nahradila tvoje TSPE a může zabránit načtení tvých ostatních
+> pluginů.
+
+Pluginy TSPE nejsou herní pluginy (pluginy ze SDK od SCS v
+`bin\win_x64\plugins`): nepatří tam a herní pluginy nepatří do `tspe`.
+
+## Jiný winmm.dll
+
+`winmm.dll` je jméno, které už používají Windows i hra. `winmm.dll` od TSPE je
+malý soubor, který všechno předává `winmm.dll` z Windows a spouští TSPE. Jiné
+pluginy používají stejné jméno ze stejného důvodu, takže ve složce může být jen
+jeden.
+
+Proto TSPE načte `winmm_chain.dll`, pokud ho najde: před rozbalením TSPE
+přejmenuj soubor jiného pluginu na `winmm_chain.dll` a budou fungovat oba.
+
+Pokud později instalátor jiného pluginu přepíše `winmm.dll` od TSPE, TSPE se
+přestane spouštět se hrou. Přejmenuj ten soubor na `winmm_chain.dll` a znovu
+rozbal `winmm.dll` od TSPE.
+
+## Aktualizace TSPE
+
+Zavři hru a rozbal nový archiv TSPE přes ten starý, s nahrazením souborů. Tvoje
+pluginy a jejich data zůstanou, kde jsou.
+
+Jak TSPE odstranit, najdeš v části [Odinstalace](./04-uninstall.mdx).

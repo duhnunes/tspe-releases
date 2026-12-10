@@ -1,0 +1,270 @@
+---
+title: Input
+description: tspe.input — klávesové zkratky, převzetí myši a klávesnice od hry, stav myši.
+order: 3
+related:
+  - ../02-plugin-authors/03-plugin-with-ui.mdx
+---
+
+```c
+const tspe_input_v1* input =
+    (const tspe_input_v1*)host->get_interface(TSPE_INPUT_INTERFACE, TSPE_INPUT_INTERFACE_V1);
+```
+
+## Klávesové zkratky
+
+### add_hotkey
+
+```c
+tspe_handle (*add_hotkey)(tspe_plugin* plugin, uint32_t vk, uint32_t modifiers, tspe_hotkey_fn fn, void* user);
+typedef void (*tspe_hotkey_fn)(const tspe_hotkey_event* event, void* user);
+```
+
+Zaregistruje klávesu a její modifikátory. `fn` běží v hlavním vlákně, jednou na
+stisk, a klávesa se skryje před hrou, i když je otevřená konzole.
+
+| Argument | Význam |
+| :--- | :--- |
+| `vk` | Kód virtuální klávesy Windows, například `'H'` nebo `VK_F5`. |
+| `modifiers` | `TSPE_KEY_CTRL`, `TSPE_KEY_SHIFT`, `TSPE_KEY_ALT`, kombinované pomocí `\|`. Zkratka se spustí jen tehdy, když jsou drženy přesně tyto modifikátory. |
+
+Vrací `0` a zkratka se nezaregistruje, když:
+
+- tuto kombinaci už má jiný plugin;
+- `vk` je klávesa, která píše nebo upravuje text, a `modifiers` nemá ani
+  `TSPE_KEY_CTRL`, ani `TSPE_KEY_ALT`.
+
+Klávesy, které píšou nebo upravují text, jsou písmena, číslice, interpunkce,
+numerická klávesnice, mezerník, Enter, Backspace, Tab, Esc, Delete, šipky,
+Home a End. Samotná nebo jen se Shiftem by taková zkratka brala svou klávesu
+konzoli, každému textovému poli a vlastním klávesám hry (samotné `M` by vzalo i
+mapu). F1 až F24 a ostatní klávesy mohou být samotné.
+
+| Kombinace | Výsledek |
+| :--- | :--- |
+| `'P'` s `TSPE_KEY_CTRL \| TSPE_KEY_SHIFT` | Zaregistrováno |
+| `'P'` s `TSPE_KEY_ALT` | Zaregistrováno |
+| `'P'` samotné, nebo s `TSPE_KEY_SHIFT` | `0` |
+| `VK_F7` samotné | Zaregistrováno |
+
+Když je zkratka odmítnuta, TSPE ukáže hráči krátkou zprávu nahoře na obrazovce
+a zapíše důvod do `tspe.log`. Tvůj plugin dostane jen `0`: zapiš to i do svého
+logu. Abys znal důvod, zeptej se nejdřív [`check_hotkey`](#check_hotkey).
+
+Zkratky se spouštějí, i když plugin [zachytává klávesnici](#capture).
+
+> [!TIP] Nech hráče vybrat klávesu
+> Pro zkratku, kterou si hráč může změnit, použij funkci zkratek TSPE v
+> `tspe.ui`: [`hotkey_set`](./06-ui.mdx#hotkey_set) při načtení, pak ve svém
+> okně buď výchozí [`hotkey_field`](./06-ui.mdx#hotkey_field), nebo vlastní
+> widget nad [`hotkey_picker`](./06-ui.mdx#hotkey_picker). Postarají se za
+> tebe o čekání, kontrolu i výměnu. `check_hotkey` a `pause_hotkeys` níže jsou
+> nízkoúrovňové nástroje pod nimi.
+
+`tspe_hotkey_event` nese `vk` a `modifiers`.
+
+```cpp
+static void on_toggle(const tspe_hotkey_event*, void*) { show = !show; }
+
+// in tspe_plugin_load: Ctrl+Shift+P
+if (!input->add_hotkey(self, 'P', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_toggle, nullptr))
+    core->log(self, TSPE_LOG_WARNING, "Ctrl+Shift+P is not available");
+```
+
+Stejný callback může obsluhovat více kláves: rozliš je podle `event->vk`.
+
+### check_hotkey
+
+```c
+int (*check_hotkey)(tspe_plugin* plugin, uint32_t vk, uint32_t modifiers, char* owner, uint32_t owner_size);
+```
+
+Provede stejnou kontrolu jako `add_hotkey`, aniž by cokoli registroval, a řekne,
+proč by odmítl, aby plugin ukázal odpověď TSPE místo kopírování jeho pravidel,
+která se můžou změnit. Nízkoúrovňový nástroj:
+[`hotkey_field`](./06-ui.mdx#hotkey_field) a
+[`hotkey_picker`](./06-ui.mdx#hotkey_picker) ho už používají.
+
+| Vrací | Význam |
+| :--- | :--- |
+| `TSPE_HOTKEY_OK` (0) | `add_hotkey` by ji přijal. |
+| `TSPE_HOTKEY_TAKEN` (1) | Kombinaci už má nějaký plugin. `owner` dostane jeho ID, které může být i tvoje. |
+| `TSPE_HOTKEY_TYPES_TEXT` (2) | Klávesa píše nebo upravuje text: potřebuje `TSPE_KEY_CTRL` nebo `TSPE_KEY_ALT`. |
+| `TSPE_HOTKEY_INVALID` (3) | Není to klávesa, kterou TSPE přijímá: `vk` je `0` nebo větší než `0xFF`, nebo `modifiers` má neznámé bity. |
+
+`owner` může být null. Je v UTF-8, oříznutý tak, aby se vešel do `owner_size`.
+
+Příklad výběru klávesy u [`pause_hotkeys`](#pause_hotkeys) ho používá.
+
+### pause_hotkeys
+
+```c
+tspe_handle (*pause_hotkeys)(tspe_plugin* plugin);
+```
+
+Nízkoúrovňový nástroj pro pole "stiskni novou klávesu";
+[`hotkey_field`](./06-ui.mdx#hotkey_field) a
+[`hotkey_picker`](./06-ui.mdx#hotkey_picker) ho používají za tebe a jsou
+doporučenou cestou. Dokud vrácený handle žije, nespustí se žádná zkratka, ani
+jiného pluginu, ani tvoje, a každá klávesa patří tvému poli: TSPE skrývá
+všechny klávesy před hrou a jejím ImGui, takže na vybíranou klávesu nereaguje
+žádné okno, menu ani zkratka (například Ctrl+Z v textovém poli). Klávesnici
+čti sám, pomocí `GetAsyncKeyState`.
+
+Zavolej ho, když pole začne čekat na klávesu, a
+`core->unregister(self, handle)`, když přestane. TSPE ho odstraní, pokud se
+tvůj plugin uvolní. Dokud žije, TSPE pro tvoje odmítnuté zkratky neukazuje
+žádnou zprávu na obrazovce: hráči to řekne tvoje pole. Klávesa, která je na
+konci pauzy ještě držená, se spustí až při dalším stisku.
+
+Nech Esc čekání zrušit, jako to dělá hotové pole.
+
+Pro změnu zkratky zkontroluj nové klávesy pomocí
+[`check_hotkey`](#check_hotkey) a teprve pak odstraň starou a zaregistruj
+novou. Při odmítnutí stará zkratka zůstane a tvoje obrazovka nastavení řekne
+proč:
+
+```cpp title="Výběr klávesové zkratky"
+static tspe_handle hotkey, paused;
+static uint32_t hotkey_vk = 'P', hotkey_modifiers = TSPE_KEY_CTRL | TSPE_KEY_SHIFT;
+static char hotkey_note[128];  // shown under the field
+
+// The field is clicked: wait for a key. Read it each frame with GetAsyncKeyState; Esc cancels.
+static void start_waiting() {
+    if (!paused) paused = input->pause_hotkeys(self);
+}
+
+static void stop_waiting() {
+    if (paused) core->unregister(self, paused);
+    paused = 0;
+}
+
+// The player pressed a combination in the field.
+static void choose_hotkey(uint32_t vk, uint32_t modifiers) {
+    stop_waiting();
+    if (vk == hotkey_vk && modifiers == hotkey_modifiers) return;  // the one it has
+    char owner[64] = "";
+    switch (input->check_hotkey(self, vk, modifiers, owner, sizeof(owner))) {
+    case TSPE_HOTKEY_OK:
+        break;
+    case TSPE_HOTKEY_TAKEN:
+        snprintf(hotkey_note, sizeof(hotkey_note), "Used by '%s'. Hotkey unchanged.", owner);
+        return;
+    case TSPE_HOTKEY_TYPES_TEXT:
+        snprintf(hotkey_note, sizeof(hotkey_note), "That key types text: add Ctrl or Alt. Hotkey unchanged.");
+        return;
+    default:
+        snprintf(hotkey_note, sizeof(hotkey_note), "That key cannot be a hotkey. Hotkey unchanged.");
+        return;
+    }
+    if (hotkey) core->unregister(self, hotkey);
+    hotkey = input->add_hotkey(self, vk, modifiers, on_toggle, nullptr);
+    hotkey_vk = vk, hotkey_modifiers = modifiers;
+    hotkey_note[0] = 0;
+}
+```
+
+Zavolej `stop_waiting()` i tehdy, když hráč zruší výběr nebo když se tvoje okno
+zavře.
+
+## Převzetí vstupu od hry
+
+### capture
+
+```c
+tspe_handle (*capture)(tspe_plugin* plugin, uint32_t what);
+```
+
+Bere hře vstup až do `core->unregister(handle)` nebo do uvolnění pluginu. Dokud
+je jakékoli zachycení aktivní, hra z tohoto vstupu nic nevidí.
+
+| `what` | Bere |
+| :--- | :--- |
+| `TSPE_CAPTURE_MOUSE` | Pohyb myši, tlačítka a kolečko. Zobrazí se kurzor. |
+| `TSPE_CAPTURE_KEYBOARD` | Klávesy a text. |
+
+Zachycení se skládají na sebe: vlastníkem je to nejnovější. Zkratky se během
+zachycení dál spouštějí; [`pause_hotkeys`](#pause_hotkeys) je zastaví pro výběr
+klávesy.
+
+```cpp
+static tspe_handle capture;
+
+static void take_input() {
+    if (!capture) capture = input->capture(self, TSPE_CAPTURE_MOUSE | TSPE_CAPTURE_KEYBOARD);
+}
+static void give_back_input() {
+    if (capture) core->unregister(self, capture);
+    capture = 0;
+}
+```
+
+> [!WARNING] Vždy ho vrať
+> Dokud je tvoje zachycení aktivní, hra z tohoto vstupu nic nedostane. Uvolni
+> ho, když se tvoje okno zavře, ne až při uvolnění pluginu.
+
+### owns_capture
+
+```c
+int (*owns_capture)(tspe_plugin* plugin);
+```
+
+`1`, pokud nejnovější zachycení patří tomuto pluginu.
+
+```cpp
+// Another plugin opened its window over ours: wait until it closes.
+if (!input->owns_capture(self)) return;
+```
+
+### mouse
+
+```c
+void (*mouse)(tspe_mouse_state* out);
+```
+
+Stav myši pro tento snímek. Nejdřív nastav `out->struct_size` na
+`sizeof(tspe_mouse_state)`: pokud je příliš malé, nic se nezapíše.
+
+| Pole | Význam |
+| :--- | :--- |
+| `x`, `y` | Kurzor, v pixelech back bufferu. |
+| `dx`, `dy` | Pohyb v tomto snímku, v surových jednotkách myši. |
+| `wheel` | Zářezy kolečka v tomto snímku. |
+| `buttons[5]` | `1` = drženo: levé, pravé, prostřední, x1, x2. |
+| `captured` | Příznaky `TSPE_CAPTURE_*` aktivní právě teď, od jakéhokoli pluginu. |
+
+```cpp
+static void on_render(const tspe_frame*, void*) {
+    tspe_mouse_state m = {sizeof(tspe_mouse_state)};
+    input->mouse(&m);
+    if (m.buttons[0] && input->owns_capture(self)) {
+        // left button held at (m.x, m.y) while our capture owns the mouse
+    }
+}
+```
+
+Plugin s rozhraním čte myš raději přes ImGui (`ImGui::GetIO()`).
+
+### on_message
+
+```c
+tspe_handle (*on_message)(tspe_plugin* plugin, tspe_message_fn fn, void* user);
+typedef void (*tspe_message_fn)(const tspe_message* message, void* user);
+```
+
+Zprávy klávesnice a textu okna hry (`hwnd`, `msg`, `wparam`, `lparam`),
+předávané jen tehdy, když je klávesnice zachycena. Plugin s rozhraním ho
+nepotřebuje: hra tyto klávesy předává svému ImGui.
+
+```cpp
+#include <windows.h>
+
+static void on_message(const tspe_message* m, void*) {
+    if (m->msg == WM_CHAR) {
+        // a typed character: (wchar_t)m->wparam
+    }
+}
+
+// in tspe_plugin_load:
+input->on_message(self, on_message, nullptr);
+```

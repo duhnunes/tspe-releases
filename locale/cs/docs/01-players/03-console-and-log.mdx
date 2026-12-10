@@ -1,0 +1,104 @@
+---
+title: Konzole a log
+description: Podívej se, které pluginy se načetly, znovu načti plugin za běhu hry a najdi log TSPE.
+order: 3
+---
+
+## Běží TSPE?
+
+TSPE ukazuje řádek vlevo dole, v hlavním menu hry a vždy, když je otevřená
+herní konzole (nikdy během jízdy ani v editoru):
+
+```text
+TSPE 1.0.0 | 2 plugins loaded
+```
+
+Pokud se některé pluginy nenačetly, přidá červeně `| 1 not loaded (tspe list)`.
+
+Konzole také dostane řádek při spuštění hry. Je i v `game.log.txt`, protože
+konzole si drží jen posledních pár set řádků:
+
+```text
+TSPE 1.0.0 ready: 2 plugin(s) loaded
+```
+
+## Herní konzole
+
+TSPE odpovídá přímo v konzoli hry. Pokud se konzole neotevírá, zapni ji v
+`config.cfg` hry (v `Documents\<game>\`), když je hra zavřená:
+
+```
+uset g_developer "1"
+uset g_console "1"
+```
+
+### Které pluginy se načetly
+
+```
+tspe list
+```
+
+Vypíše každý plugin v `bin\win_x64\tspe\` (každý ve vlastní složce) s jeho
+stavem, verzí, SDK TSPE, se kterým byl sestaven, a jeho příkazy konzole. ID
+pluginu je jméno jeho souboru bez `.dll`.
+
+| Stav | Co znamená |
+| :--- | :--- |
+| `loaded` | Plugin běží. |
+| `faulted` | Plugin spadl a TSPE ho vypnulo. Hra běžela dál. |
+| `refused` | TSPE plugin nenačetlo. `tspe list` uvede důvod krátce, log podrobně. Viz [Řešení problémů](./06-troubleshooting.mdx). |
+| `unloaded` | Uvolnil jsi ho pomocí `tspe unload`. |
+
+### Příkazy TSPE
+
+| Příkaz | Co dělá |
+| :--- | :--- |
+| `tspe` | Vypíše příkazy TSPE. Přidej k některému `--help` pro podrobnosti, například `tspe reload --help`. |
+| `tspe list` | Pluginy, jejich stav a jejich příkazy konzole. |
+| `tspe --version` | Verze TSPE, hra a verze hry, například `TSPE 1.0.0 on ats 1.62.2.2`. Funguje i `-v`. |
+| `tspe reload <plugin>` | Uvolní a znovu načte jeden plugin; ostatní běží dál. |
+| `tspe reload` | Znovu načte všechny pluginy kromě těch uvolněných pomocí `tspe unload`. |
+| `tspe unload <plugin>` | Uvolní plugin. Zůstane uvolněný, i když se změní jeho soubor, až do `tspe load`. |
+| `tspe load <plugin>` | Načte plugin uvolněný pomocí `tspe unload` nebo plugin vypnutý po pádu. |
+| `clear` | Vyčistí okno konzole. `game.log.txt` hry si každý řádek ponechá. |
+
+TSPE píše své řádky do konzole s `[tspe]` na začátku. Každý plugin píše se
+svým vlastním ID, například `[myplugin]`.
+
+### Příkazy pluginu
+
+Pluginy přidávají své příkazy do konzole, píšou se za ID pluginu:
+
+```
+<plugin> <command> [arguments]
+```
+
+Samotné `<plugin>` vypíše příkazy tohoto pluginu a
+`<plugin> <command> --help` jeden z nich vysvětlí.
+
+`<plugin> --version` funguje pro jakýkoli plugin, i pro plugin bez příkazů
+nebo takový, který se nenačetl. Ukáže verzi pluginu a SDK TSPE, se kterým byl
+sestaven, a pokud se nenačetl, i proč.
+
+## Aktualizace pluginu za běhu hry
+
+Nahraď soubor pluginu v jeho složce, `bin\win_x64\tspe\<plugin>\`: TSPE si toho
+všimne a načte novou verzi. Nebo napiš `tspe reload <plugin>`. Ostatní pluginy
+běží dál.
+
+Samotné TSPE se znovu nenačítá: aktualizace TSPE vyžaduje restart hry.
+
+## Log
+
+Když se něco pokazí, log řekne co a u kterého pluginu.
+
+| Hra | Log TSPE |
+| :--- | :--- |
+| American Truck Simulator | `Documents\American Truck Simulator\.tspe\tspe\tspe.log` |
+| Euro Truck Simulator 2 | `Documents\Euro Truck Simulator 2\.tspe\tspe\tspe.log` |
+
+Každý plugin píše svůj log do vlastní složky hned vedle:
+`Documents\<game>\.tspe\<plugin>\<plugin>.log`. Tato složka obsahuje i vlastní
+data pluginu.
+
+Když žádáš autora pluginu o pomoc, pošli mu `tspe.log` a log toho pluginu.

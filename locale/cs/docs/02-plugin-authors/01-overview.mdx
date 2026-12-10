@@ -1,0 +1,100 @@
+---
+title: Přehled
+description: Co je plugin TSPE, jak ho TSPE načítá a pravidla, díky kterým je znovunačtení bezpečné.
+order: 1
+---
+
+Plugin TSPE je 64bitová DLL pro Windows sestavená v MSVC, kterou TSPE načítá do
+American Truck Simulator nebo Euro Truck Simulator 2. Plugin se nikdy sám do
+hry nezavěšuje: požádá TSPE o to, co potřebuje (kreslení na obraz hry, okno,
+klávesovou zkratku, příkaz konzole, profil hráče), a TSPE si pamatuje vše, o co
+každý plugin požádal.
+
+## Co od TSPE dostaneš
+
+| Rozhraní | Co dává pluginu | Reference |
+| :--- | :--- | :--- |
+| `tspe.core` | Logování, kreslení na obraz hry v každém snímku, složky pluginu, která hra běží | [Core](../03-api-reference/02-core.mdx) |
+| `tspe.input` | Klávesové zkratky, převzetí myši a klávesnice od hry, stav myši | [Input](../03-api-reference/03-input.mdx) |
+| `tspe.console` | Příkazy konzole, zápis do herní konzole, spouštění příkazů, čtení nastavení hry | [Console](../03-api-reference/04-console.mdx) |
+| `tspe.profile` | Profil hráče a složka s daty pro každý profil | [Profile](../03-api-reference/05-profile.mdx) |
+| `tspe.ui` | Okna Dear ImGui v rozhraní hry, písma | [UI](../03-api-reference/06-ui.mdx) |
+
+## Jak TSPE načítá plugin
+
+TSPE hledá pluginy ve složce `bin\win_x64\tspe\` hry. Každý plugin tam má
+vlastní složku, `tspe\<id>\`, se svou DLL, `<id>.dll`, a vším ostatním, co
+distribuuje. Obojí je pojmenované podle ID, které plugin uvádí. DLL exportuje
+tři funkce:
+
+```c
+const tspe_plugin_info* tspe_plugin_query(void);   // describe the plugin, no side effects
+int  tspe_plugin_load(const tspe_host* host);   // start; return 0 on success
+void tspe_plugin_unload(void);                  // stop
+```
+
+1. **Query.** TSPE zavolá `tspe_plugin_query` a zkontroluje, co se vrátí:
+   platné ID, které odpovídá jménům souboru a složky a není rezervované, a
+   verzi TSPE, na které plugin může běžet. Pokud něco nesedí, plugin je
+   odmítnut a log řekne proč.
+2. **Load.** TSPE zavolá `tspe_plugin_load` s `tspe_host`. Plugin si vyžádá
+   rozhraní, která potřebuje, pomocí `host->get_interface(name, version)` a
+   zaregistruje svoje callbacky. Jakákoli návratová hodnota kromě `0` znamená,
+   že se plugin nespustil.
+3. **Běh.** TSPE volá callbacky pluginu v hlavním vlákně hry.
+4. **Unload.** Při `tspe unload`, `tspe reload`, novém souboru nebo ukončení
+   hry zavolá TSPE `tspe_plugin_unload`, pak odstraní vše, co plugin
+   zaregistroval, a uvolní DLL.
+
+Stavy, které ukazuje `tspe list`, z toho vyplývají:
+
+```mermaid title="Stavy pluginu"
+stateDiagram-v2
+    [*] --> refused: query fails, or load returns non-zero
+    [*] --> loaded: query and load succeed
+    loaded --> faulted: crash in a callback
+    loaded --> unloaded: tspe unload
+    unloaded --> loaded: tspe load
+    faulted --> loaded: new file, or tspe load
+    refused --> loaded: new file that passes
+    loaded --> loaded: new file, or tspe reload
+```
+
+První plugin krok za krokem: [Tvůj první plugin](./02-first-plugin.mdx).
+
+> [!NOTE] Sestav jednou pro 1.x
+> Plugin sestavený pro TSPE 1.0 se dál načítá na každé verzi 1.x a ani
+> aktualizace hry nevyžaduje nové sestavení. Viz [Verze](./09-versions.mdx).
+
+## Pravidla, díky kterým je znovunačtení bezpečné
+
+Každý plugin jde znovu načíst za běhu hry, bez restartu a bez zásahu do
+ostatních pluginů. Funguje to, protože každý plugin dodržuje tato pravidla:
+
+- **Nikdy se do hry nezavěšuj sám.** Registruj přes TSPE. Vše, co
+  zaregistruješ, TSPE odstraní, když se tvůj plugin uvolní, i když na to
+  zapomeneš.
+- **Callbacky běží v hlavním vlákně hry.** Vlákna, která spustíš sám, musíš v
+  `tspe_plugin_unload` zastavit a počkat na ně (join).
+- **Uvolni, co jsi sám vytvořil.** Objekty GPU, soubory, paměť: uvolni je v
+  `tspe_plugin_unload`. TSPE o nich nemůže vědět.
+- **Řetězce, které předáš TSPE, se kopírují.** TSPE si nikdy neponechává
+  ukazatel do paměti tvé DLL, kromě callbacků, které jsi zaregistroval, a ty
+  odstraní před uvolněním.
+
+## Když plugin spadne
+
+Když plugin spadne v jednom ze svých callbacků, TSPE pád zachytí, plugin vypne
+a zapíše do logu a do konzole, kde spadl. Hra běží dál a ostatní pluginy
+fungují dál. Hráč to napraví nahrazením souboru nebo pomocí
+`tspe load <plugin>`.
+
+Je to záchranná síť, ne záruka: plugin běží v procesu hry a škodu, kterou
+napáchal před pádem (chybný zápis do paměti), nelze vrátit.
+
+## Co plugin přes TSPE udělat nemůže
+
+TSPE nedává pluginům vnitřní stav hry (kamion, zakázku, svět) a nikdy nezapisuje
+do uložených pozic ani profilů hráče. Plugin mění hru jen vlastními cestami
+hry: příkazy konzole ([`execute`](../03-api-reference/04-console.mdx#execute))
+a nastavením.

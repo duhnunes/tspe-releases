@@ -1,0 +1,414 @@
+---
+title: Převod herního pluginu na TSPE
+description: Převeď na TSPE herní plugin (plugin ze SDK od SCS), který už kreslí vlastní okno Dear ImGui, a zachovej jeho vzhled.
+order: 10
+prerequisites:
+  - ./03-plugin-with-ui.mdx
+related:
+  - ../03-api-reference/06-ui.mdx
+  - ../03-api-reference/03-input.mdx
+---
+
+Tato stránka je pro herní plugin, který už funguje bez TSPE: DLL, která se
+zavěšuje do DirectX 11 hry, provozuje vlastní Dear ImGui s vlastním tématem a
+sama čte myš a klávesnici. Na TSPE odpadnou hooky, renderer a kód pro vstup.
+Vzhled zůstane: tvůj kód tématu funguje dál, jen se přesune.
+
+## Co se mění
+
+| Tvůj plugin má | Na TSPE | Tvůj vzhled |
+| :--- | :--- | :--- |
+| Hooky na swap chain, `imgui_impl_dx11`, `imgui_impl_win32` | [`ui->on_draw`](../03-api-reference/06-ui.mdx#on_draw): tvoje okna jdou do ImGui hry | Beze změny |
+| Vlastní kontext ImGui a `imgui.cpp`, v jakékoli verzi | ImGui hry, 1.91.9b, z `tspe_ui.dll` | Beze změny, po [kroku 7](#7-přejdi-na-imgui-1919b) |
+| Téma nastavené jednou na `ImGui::GetStyle()` | Stejné téma, pushnuté kolem tvého kreslení | Beze změny, pokud ho pushneš ([krok 4](#4-zachovej-své-téma)) |
+| `io.Fonts->AddFontFromFileTTF` | [`ui->add_font`](../03-api-reference/06-ui.mdx#add_font), jedno písmo na velikost | Beze změny |
+| Vlastní škálování podle výšky obrazovky | Nic: hra škáluje své ImGui | Beze změny |
+| Hook na window procedure, virtuální kurzor | [`input->capture`](../03-api-reference/03-input.mdx#capture) a kurzor hry | Beze změny |
+| Dotazovanou nebo zavěšenou klávesovou zkratku a její výběr klávesy | [`ui->hotkey_set`](../03-api-reference/06-ui.mdx#hotkey_set) a [`ui->hotkey_picker`](../03-api-reference/06-ui.mdx#hotkey_picker) | Vzhled tvého výběru zůstane |
+| Zmrazený kurzor při tažení | [`ui->hold_cursor`](../03-api-reference/06-ui.mdx#hold_cursor) | — |
+| Vstup jako telemetrický plugin (`scs_telemetry_init`) v `plugins\` | `tspe_plugin_load`, ve vlastní složce: `tspe\<id>\` | — |
+| Pomocné DLL a assety vedle pluginu | Stejná složka, `tspe\<id>\` | — |
+
+> [!WARNING] ImGui je sdílené
+> Tvoje okna žijí ve stejném ImGui jako herní konzole a všechny ostatní
+> pluginy. Cokoli změníš globálně (styl, `io.FontDefault`, příznaky `io`),
+> změní i jejich. Kroky níže drží každou změnu uvnitř tvého vlastního kreslení.
+
+## Převod krok za krokem
+
+### 1. Sestav proti SDK
+
+Odstraň svou kopii Dear ImGui, jeho backendy a svou knihovnu pro hooky. Sestav
+pomocí `tspe_ui_plugin()` z
+[Plugin s oknem](./03-plugin-with-ui.mdx#nastavení-buildu):
+
+```diff title="CMakeLists.txt"
+-add_library(minhook STATIC ...)
+-add_library(imgui STATIC
+-  ${TP}/imgui/imgui.cpp
+-  ${TP}/imgui/imgui_draw.cpp
+-  ${TP}/imgui/imgui_tables.cpp
+-  ${TP}/imgui/imgui_widgets.cpp
+-  ${TP}/imgui/backends/imgui_impl_win32.cpp
+-  ${TP}/imgui/backends/imgui_impl_dx11.cpp)
+-
+-add_library(myplugin SHARED plugin.cpp overlay_dx11.cpp input.cpp hotkey.cpp app.cpp theme.cpp)
+-target_link_libraries(myplugin PRIVATE minhook imgui d3d11 dxgi dinput8)
++add_library(myplugin SHARED plugin.cpp app.cpp theme.cpp)
++tspe_ui_plugin(myplugin myplugin)
+```
+
+Soubory, které existovaly jen kvůli zavěšení do hry (overlay, zachycení vstupu,
+dotazování klávesové zkratky), zmizí. Tvůj kód rozhraní (tady `app.cpp` a
+`theme.cpp`) zůstává.
+
+`imgui_internal.h` je v SDK také a `tspe_ui.dll` exportuje vnitřní funkce
+ImGui, takže vlastní widgety postavené na `ItemAdd` nebo `ButtonBehavior`
+fungují dál.
+
+### 2. Nahraď vstup pluginu
+
+TSPE načítá tvůj plugin z jeho vlastní složky,
+`bin\win_x64\tspe\<id>\<id>.dll`, a volá `tspe_plugin_load` místo
+`scs_telemetry_init`. Do této složky patří i vše, co tvůj plugin distribuuje;
+pomocné DLL, které importuje, se tam najdou.
+
+```diff title="plugin.cpp"
+-SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version, const scs_telemetry_init_params_t* const params)
+-{
+-    const auto* p = static_cast<const scs_telemetry_init_params_v101_t*>(params);
+-    app::start(p->common.game_id);
+-    overlay::set_client({app::frame, app::draw});
+-    if (!overlay::install()) return SCS_RESULT_generic_error;
+-    return SCS_RESULT_ok;
+-}
++TSPE_PLUGIN_EXPORT int tspe_plugin_load(const tspe_host* host) {
++    self = host->self;
++    core = (const tspe_core_v1*)host->get_interface(TSPE_CORE_INTERFACE, TSPE_CORE_INTERFACE_V1);
++    input = (const tspe_input_v1*)host->get_interface(TSPE_INPUT_INTERFACE, TSPE_INPUT_INTERFACE_V1);
++    ui = (const tspe_ui_v1*)host->get_interface(TSPE_UI_INTERFACE, TSPE_UI_INTERFACE_V1);
++    if (!core || !input || !ui || ui->imgui_version_num != TSPE_UI_IMGUI_VERSION_NUM) return 1;
++    app::start(core->game());
++    ui->on_draw(self, draw, nullptr);
++    return 0;
++}
+
+-SCSAPI_VOID scs_telemetry_shutdown(void)
+-{
+-    overlay::uninstall();
+-    app::stop();
+-}
++TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void) { app::stop(); }
+```
+
+Přidej `tspe_plugin_info` a `tspe_plugin_query` jako v
+[tvém prvním pluginu](./02-first-plugin.mdx). Tvoje ID se stane jménem DLL a
+předponou tvých příkazů konzole.
+
+### 3. Kresli ve snímku hry
+
+Tvůj hook vykreslování vytvářel a vykresloval snímek ImGui. Teď obojí dělá hra
+a mezi tím zavolá tebe:
+
+```diff title="plugin.cpp"
+-void render_frame(IDXGISwapChain* sc) {
+-    if (!g_imgui_ready && !init_for(sc)) return;
+-    poll_hotkey();
+-    if (!g_visible) return;
+-    ImGui_ImplDX11_NewFrame();
+-    ImGui_ImplWin32_NewFrame();
+-    feed_virtual_mouse();
+-    ImGui::NewFrame();
+-    app::draw();
+-    ImGui::Render();
+-    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+-}
++static void draw(const tspe_frame* frame, void*) {
++    if (!visible) return;
++    theme::push();
++    app::draw();
++    theme::pop();
++}
+```
+
+`ImGui::CreateContext`, `NewFrame`, `Render` a backendy se v pluginu TSPE nikdy
+neobjeví.
+
+### 4. Zachovej své téma
+
+Většina témat nastavuje `ImGui::GetStyle()` jednou, po `CreateContext`. Ve
+sdíleném ImGui by to přestylovalo herní konzoli i všechny ostatní pluginy.
+Místo toho sestav svůj styl ve vlastním `ImGuiStyle` a pushni ho celý kolem
+svého kreslení:
+
+```diff title="theme.cpp"
+-void apply(float display_height) {
+-    ImGuiStyle& s = ImGui::GetStyle();
+-    s = ImGuiStyle();
++static ImGuiStyle g_style;  // the plugin's look, built once
++
++void build() {
++    ImGuiStyle& s = g_style;
++    s = ImGuiStyle();
+     s.WindowRounding = s.ChildRounding = s.FrameRounding = 0;
+     s.WindowPadding = ImVec2(14, 12);
+     s.FramePadding = ImVec2(10, 6);
+     // ... every line of your theme, unchanged ...
+     s.Colors[ImGuiCol_WindowBg] = c(kWindow);
+     s.Colors[ImGuiCol_Button] = c(kValue);
+-    s.FontScaleMain = std::clamp(display_height / 1080.0f, 1.0f, 2.0f);
+-    s.ScaleAllSizes(s.FontScaleMain);
+ }
+```
+
+Pak pushni každou barvu a každou stylovou proměnnou a potom je popni:
+
+```cpp title="theme.cpp"
+#include "imgui_internal.h"  // GetStyleVarInfo
+
+void push() {
+    for (int i = 0; i < ImGuiCol_COUNT; ++i) ImGui::PushStyleColor(i, g_style.Colors[i]);
+    for (int i = 0; i < ImGuiStyleVar_COUNT; ++i) {
+        const ImGuiStyleVarInfo* info = ImGui::GetStyleVarInfo(i);
+        const float* v = (const float*)info->GetVarPtr(&g_style);
+        if (info->Count == 1) ImGui::PushStyleVar(i, v[0]);
+        else ImGui::PushStyleVar(i, ImVec2(v[0], v[1]));
+    }
+    if (ImFont* f = ui->font(body_font)) ImGui::PushFont(f);
+}
+
+void pop() {
+    if (ui->font(body_font)) ImGui::PopFont();
+    ImGui::PopStyleVar(ImGuiStyleVar_COUNT);
+    ImGui::PopStyleColor(ImGuiCol_COUNT);
+}
+```
+
+Zavolej `build()` jednou, v `tspe_plugin_load`.
+
+> [!NOTE] Proč pushovat, a ne vyměnit celý styl
+> Zkopírovat svůj `ImGuiStyle` přes ten herní a pak ho vrátit vypadá
+> jednodušeji. Ale když tvůj plugin uprostřed spadne, TSPE ho vypne a zavře, co
+> zůstalo otevřené, tím, že vyprázdní zásobníky ImGui. Pushnutý styl je na
+> těchto zásobnících a zmizí; zkopírovaný styl by zůstal a herní konzole by si
+> ponechala tvůj vzhled.
+
+Stylové proměnné pokrývají pole, která témata nastavují: barvy, paddingy,
+mezery, zaoblení, tloušťky okrajů, velikosti posuvníků a úchytů, zarovnání.
+Pole bez stylové proměnné, například `AntiAliasedLines` nebo
+`WindowMenuButtonPosition`, si ponechá hodnotu hry.
+
+### 5. Písma: jedno na velikost
+
+Požádej TSPE o svá písma v `tspe_plugin_load`. Hra si sestaví písma jednou, při
+spuštění, a TSPE k nim přidá tvoje. Používej je pomocí `ui->font(id)` pokaždé,
+když kreslíš:
+
+```diff title="theme.cpp"
+-ImFont* body = io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/seguisb.ttf", 16.0f);
+-g_bold = io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeuib.ttf", 16.0f);
+-io.FontDefault = body;
++tspe_ui_font_desc d = {sizeof(tspe_ui_font_desc), "seguisb.ttf", 16.0f, TSPE_UI_GLYPHS_LATIN};
++body_font = ui->add_font(self, &d);
++d.file = "segoeuib.ttf";
++bold_font = ui->add_font(self, &d);
++d.size = 21.0f;
++title_font = ui->add_font(self, &d);
+```
+
+- **Nenastavuj `io.FontDefault`**: patří hře. Pushni své textové písmo v
+  `theme::push()`, jako výše.
+- **ImGui 1.91 nemá velikosti písma při kreslení.** `PushFont(font, size)` je
+  z 1.92. Vyžádej si každou velikost, kterou používáš, a pushni to písmo.
+- **Soubor písma, který distribuuješ,** patří do složky tvého pluginu:
+  `"fonts/title.ttf"` se čte z `tspe\<id>\fonts\title.ttf`.
+- `ui->font(id)` je null, dokud hra nesestaví svá písma, a pro písmo vyžádané
+  potom (přijde při příštím spuštění hry). Měj záložní řešení: pushnutí
+  vynech.
+
+```diff title="app.cpp"
+-if (g_bold) ImGui::PushFont(g_bold, ImGui::GetStyle().FontSizeBase * 1.3f);
++ImFont* title = ui->font(title_font);
++if (title) ImGui::PushFont(title);
+ ImGui::TextUnformatted(text);
+-if (g_bold) ImGui::PopFont();
++if (title) ImGui::PopFont();
+```
+
+### 6. Vynech vlastní škálování
+
+Hra škáluje své ImGui na obrazovku a s ním i tvoje okna. Velikosti jsou v
+jednotkách ImGui hry, ve velikosti, jakou věci mají na obrazovce 1920x1080.
+Pokud tvůj plugin škáloval své velikosti podle výšky obrazovky, odstraň to: na
+obrazovce s 1080 řádky už tvůj plugin vypadal tak, jak jsi ho navrhl, a teď tak
+vypadá na každé obrazovce.
+
+Dvě věci ještě potřebují pohled:
+
+- **Polohy, které jsi uložil v pixelech obrazovky**, například místo okna z
+  předchozí verze. Jednou je převeď nebo je omez na
+  `ImGui::GetIO().DisplaySize`.
+- **Kreslení, které musí trefit skutečné pixely**, například označení oblasti
+  obrazovky. Snímek dává velikost back bufferu:
+
+```cpp
+static void draw(const tspe_frame* f, void*) {
+    ImVec2 ui_size = ImGui::GetIO().DisplaySize;
+    float to_ui = ui_size.x / (float)f->width;  // back-buffer pixels -> ImGui units
+    // a region at pixel x 1920 starts at ImGui x 1920 * to_ui
+}
+```
+
+### 7. Přejdi na ImGui 1.91.9b
+
+Každý krok na této stránce funguje bez ohledu na verzi ImGui, kterou tvůj
+plugin používal. Mění se seznam volání, která je třeba opravit: sestav a
+kompilátor ti je ukáže.
+
+:::tabs
+
+### 1.92
+
+Většina pluginů se dnes sestavuje s 1.92, která je novější než ImGui hry. Co
+má 1.92 a 1.91.9b nemá:
+
+| 1.92 | V 1.91.9b |
+| :--- | :--- |
+| `PushFont(font, size)` | `PushFont(font)`, jedno písmo na velikost (výše) |
+| `style.FontSizeBase`, `style.FontScaleMain`, `style.FontScaleDpi` | Neexistují: vlastní velikost písma a žádné škálování (výše) |
+| `io.Fonts->AddFontDefaultVector()`, `GetFontBaked()` | Neexistují: písma přes `add_font` (výše) |
+| `ImGuiCol_TreeLines`, `ImGuiCol_UnsavedMarker`, `ImGuiCol_InputTextCursor`, `ImGuiCol_CheckboxSelectedBg`, `ImGuiCol_DragDropTargetBg` | Neexistují: odstraň tyto řádky |
+| `ImGuiTreeNodeFlags_DrawLines*` | Neexistuje: odstraň příznak |
+
+Tvoje téma možná nastavuje i stylová pole, která 1.91.9b nemá:
+`ImageRounding`, `MenuItemRounding`, `SelectableRounding`, `ScrollbarPadding`,
+`SeparatorSize`, `TabMinWidthBase`, `TabMinWidthShrink`, `TreeLinesSize`,
+`TreeLinesRounding`, `DragDropTargetRounding`, `InputTextCursorSize`. Odstraň
+tyto řádky.
+
+> [!NOTE] Co to stojí tvůj vzhled
+> Detaily, které tato pole kreslila (zaoblené položky menu a selectables, čáry
+> stromu, padding posuvníku), převezmou vlastní vzhled 1.91.9b. Barvy,
+> paddingy, mezery, ostatní zaoblení a tvoje písma zůstanou tvoje.
+
+### 1.91.9b
+
+Verze samotné hry: tady není co opravovat.
+
+### Starší
+
+Většina tvého kódu se sestaví, jak je. Jména, která se od té doby změnila, v
+1.91.9b stále fungují, například `ImGuiCol_TabActive` (dnes
+`ImGuiCol_TabSelected`), `ImGuiChildFlags_Border` nebo
+`GetContentRegionMax()`.
+
+Před 1.87 četlo ImGui klávesy přes tvoje vlastní kódy kláves. To už
+neexistuje, stejně jako staré `ImageButton`:
+
+| Před 1.87 | 1.91.9b |
+| :--- | :--- |
+| `io.KeysDown[...]`, `io.KeyMap[...]`, `IsKeyPressed(VK_SPACE)` | `IsKeyDown(ImGuiKey_Space)`, `IsKeyPressed(ImGuiKey_A)` |
+| `ImageButton(texture, size, ...)` | `ImageButton("id", texture, size, ...)`: nejdřív ID |
+
+:::
+
+### 8. Vstup přes TSPE
+
+Tvůj hook na window procedure, Raw Input a virtuální kurzor odpadnou. Dokud je
+tvoje okno otevřené, převezmi od hry myš a klávesnici; tvoje ImGui pak ovládá
+vlastní kurzor hry:
+
+```diff title="plugin.cpp"
+-void apply_visibility(bool v) {
+-    g_visible = v;
+-    input::set_capture(v);
+-}
++static tspe_handle capture;
++
++static void set_visible(bool v) {
++    visible = v;
++    if (v && !capture) capture = input->capture(self, TSPE_CAPTURE_MOUSE | TSPE_CAPTURE_KEYBOARD);
++    if (!v && capture) {
++        core->unregister(self, capture);
++        capture = 0;
++    }
++}
+```
+
+Klávesová zkratka a zmrazený kurzor při tažení patří také TSPE:
+
+```diff title="plugin.cpp"
+-poll_hotkey();  // GetAsyncKeyState every frame
++static void on_toggle(const tspe_hotkey_event*, void*) { set_visible(!visible); }
++static tspe_ui_hotkey toggle = {sizeof(tspe_ui_hotkey), 'P', TSPE_KEY_CTRL | TSPE_KEY_SHIFT, on_toggle, nullptr};
++// in tspe_plugin_load, with the key from your settings:
++toggle.vk = settings.toggle_vk;
++toggle.modifiers = settings.toggle_modifiers;
++ui->hotkey_set(self, &toggle);
+```
+
+```diff title="app.cpp"
+ ImGui::DragFloat("##offset", &offset, 1.0f);
+-if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) overlay::hold_cursor();
++if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) ui->hold_cursor(self);
+```
+
+Pokud si hráč vybírá klávesovou zkratku ve tvém nastavení, ponech vzhled svého
+widgetu a jeho práci předej
+[`hotkey_picker`](../03-api-reference/06-ui.mdx#hotkey_picker). Čeká na
+klávesu, kontroluje ji proti ostatním pluginům, vymění registraci a dá ti texty
+ke kreslení, včetně důvodu odmítnutí. Tvůj widget kreslí podle jeho stavu:
+
+```diff title="app.cpp"
+-if (g_waiting) poll_new_key();  // and the checks, and the swap
+-const char* text = g_waiting ? "Press a key..." : key_name(g_cfg.toggle_vk, g_cfg.toggle_modifiers);
++tspe_ui_hotkey_state s = {sizeof(tspe_ui_hotkey_state)};
++if (ui->hotkey_picker(self, "toggle", &toggle, TSPE_UI_HOTKEY_KEEP, nullptr, &s) == TSPE_UI_HOTKEY_CHANGED) {
++    settings.toggle_vk = toggle.vk;
++    settings.toggle_modifiers = toggle.modifiers;
++    save_settings();
++}
++const char* text = s.waiting ? s.waiting_text : s.key_text;
+ bool clicked = widgets::key_button("toggle", text);  // your widget, as it was
+-if (clicked) g_waiting = true;
++if (clicked && !s.waiting) ui->hotkey_picker(self, "toggle", &toggle, TSPE_UI_HOTKEY_START, nullptr, &s);
++if (s.message[0]) widgets::note(s.message);
+```
+
+Pro kliknutí mimo tvůj widget ho zavolej s `TSPE_UI_HOTKEY_CANCEL`: celý
+příklad je u [`hotkey_picker`](../03-api-reference/06-ui.mdx#hotkey_picker).
+
+Nemáš žádný vzhled, který bys chtěl zachovat? Výchozí pole TSPE,
+[`hotkey_field`](../03-api-reference/06-ui.mdx#hotkey_field), ho za tebe
+nakreslí na jednom řádku.
+
+> [!WARNING] Klávesová zkratka na písmenu potřebuje Ctrl nebo Alt
+> Pokud tvůj plugin používal jako zkratku samotné písmeno, číslici nebo
+> mezerník, nebo některou z nich jen se Shiftem, TSPE ji odmítne: na TSPE se
+> klávesa zkratky skrývá před hrou i při otevřené konzoli, takže by chyběla při
+> psaní. Přesuň ji na Ctrl nebo Alt, nebo na klávesu F. Viz
+> [`add_hotkey`](../03-api-reference/03-input.mdx#add_hotkey).
+
+### 9. Soubory a složky
+
+- **Vše, co distribuuješ** (pomocné DLL, písma, konfigurace, assety), patří do
+  složky tvého pluginu, `tspe\<id>\`, vedle `<id>.dll`. Najdeš ji pomocí
+  [`core->install_dir()`](../03-api-reference/02-core.mdx#install_dir).
+  Pomocné DLL, které tvůj plugin importuje, se tam najdou; ta, kterou načteš
+  později pomocí `LoadLibrary`, potřebuje úplnou cestu sestavenou z
+  `install_dir`.
+- **Polohy oken**: `io.IniFilename = nullptr` odpadne spolu s tvým kontextem.
+  TSPE ukládá místa oken ve vlastním `tspe_ui.ini`. Pokud tvůj plugin ukládal
+  místo svého okna sám, funguje to dál.
+- **Tvoje data** se stěhují do `core->data_dir()`,
+  `Documents\<game>\.tspe\<id>\`. Přesuň tam staré soubory svých hráčů jednou,
+  při načtení. Viz [Ukládání nastavení a dat](./04-saving-data.mdx).
+- **Tvůj log** jde přes `core->log`. Viz [Ladění](./07-debugging.mdx).
+
+## Zkontroluj před vydáním
+
+- [ ] Herní konzole vypadá s otevřeným oknem stejně jako bez něj.
+- [ ] Tvoje okno vypadá v 1920x1080 stejně jako předtím, i v jiném rozlišení.
+- [ ] `tspe reload <id>` při otevřeném okně: vrátí se a hra běží dál.
+- [ ] Stránka tvého pluginu říká, že potřebuje TSPE, a odkazuje na něj. Viz
+      [Soubory, které distribuuješ](./08-conventions.mdx#soubory-které-distribuuješ).

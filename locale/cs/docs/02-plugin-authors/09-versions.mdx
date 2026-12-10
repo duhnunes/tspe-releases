@@ -1,0 +1,118 @@
+---
+title: Verze
+description: Na kterém TSPE plugin běží, co dělat, když se TSPE aktualizuje, a jak bezpečně používat novější funkce.
+order: 9
+related:
+  - ../03-api-reference/01-entry-points.mdx
+---
+
+## Čísla verzí
+
+Verze jsou `major.minor.patch`, zabalené do jednoho čísla:
+
+```c
+TSPE_MAKE_VERSION(1, 2, 0)    // 1.2.0
+TSPE_VERSION_MAJOR(v)         // 1
+TSPE_VERSION_MINOR(v)         // 2
+TSPE_VERSION_PATCH(v)         // 0
+TSPE_VERSION                  // the TSPE these headers describe
+```
+
+Tvůj plugin uvádí v `tspe_plugin_info` dvě verze:
+
+- `version`: vlastní verze pluginu, kterou ukazuje `tspe list`.
+- `min_tspe_version`: nejstarší TSPE, na kterém tvůj plugin běží. Obvykle
+  `TSPE_VERSION`, SDK, se kterým jsi sestavoval.
+
+TSPE odmítne plugin, který nemůže spustit, a log i `tspe list` řeknou, které
+TSPE plugin potřebuje.
+
+Třetí verze přijde sama: každý plugin sestavený s `tspe.h` nese verzi SDK, se
+kterým byl sestaven. Nemusíš pro to nic psát. `tspe list` ji ukazuje jako
+`SDK 1.0.0`, `<plugin> --version` jako "built with TSPE SDK 1.0.0" a
+`tspe.log` jako "built with TSPE SDK 1.0.0, needs TSPE 1.0.0", takže z hlášení
+hráče poznáš, jaký build má.
+
+## Slib řady 1.x
+
+Plugin sestavený pro 1.0 se načte na každé 1.x:
+
+- **Vydané funkce se nikdy nemění.** Jejich jména, argumenty a chování zůstanou
+  stejné po celou řadu 1.x.
+- **Nové funkce se přidávají na konec svého rozhraní.** `struct_size` rozhraní
+  říká, kolik z něj běžící TSPE má.
+- **Nová pole se přidávají na konec struktur**, stejným způsobem.
+
+Nová hlavní verze (2.0) může API změnit a pluginy se pro ni sestaví znovu.
+
+> [!NOTE] Pluginy sestavené před 1.0
+> Plugin sestavený s SDK 0.x se na TSPE 1.0 nenačte: jednou ho znovu sestav s
+> SDK 1.0. Od té doby platí slib výše.
+
+## Když se TSPE aktualizuje
+
+| Aktualizace TSPE | Příklad | Co uděláš |
+| :--- | :--- | :--- |
+| Patch | 1.0.0 → 1.0.1 | Nic. Tvůj plugin se dál načítá. |
+| Minor | 1.2 → 1.3 | Nic. Znovu sestav jen kvůli novinkám. |
+| Major | 1.x → 2.0 | Znovu sestav s novým SDK a uprav, co se změnilo. |
+
+### Sestavení s novějším SDK
+
+`TSPE_VERSION` je vlastní verze SDK. Plugin sestavený s SDK 1.3 uvádí 1.3.0 a
+hráč, který je ještě na TSPE 1.2, ho uvidí odmítnutý. Abys oslovil hráče na
+starších verzích, uveď nejstarší, na které tvůj plugin běží:
+
+```cpp
+TSPE_MAKE_VERSION(1, 0, 0),  // min_tspe_version: runs on any 1.x
+```
+
+Pokud pak tvůj plugin používá něco novějšího než tuto verzi, nejdřív to
+zkontroluj: viz
+[Bezpečné použití novější funkce](#bezpečné-použití-novější-funkce).
+
+### Když se aktualizuje hra
+
+Nic znovu nesestavuješ: tvůj plugin mluví s TSPE, ne se hrou. Aktualizace hry
+může funkci TSPE znepřístupnit, dokud se TSPE neaktualizuje, a proto mají
+rozhraní konzole a profilu `available()`. Zkontroluj to a pokračuj bez té
+funkce. Oprava přijde jako aktualizace TSPE.
+
+## Kontrola, kterou TSPE dělá
+
+```mermaid title="Načte TSPE plugin?"
+flowchart TD
+    A[min_tspe_version pluginu] --> B{Stejná hlavní verze jako TSPE?}
+    B -- ne --> R[refused: needs TSPE x.y.z]
+    B -- ano --> C{Novější než TSPE?}
+    C -- ano --> R
+    C -- ne --> L[načte se]
+```
+
+## Bezpečné použití novější funkce
+
+Abys použil funkci novější než tvoje `min_tspe_version`, před voláním
+zkontroluj, že ji běžící TSPE má. Porovnej `struct_size` rozhraní s koncem
+tohoto pole:
+
+```cpp
+#include <cstddef>
+
+// Say your plugin declares 1.0, and game_version came in a later 1.x.
+static bool has_game_version(const tspe_core_v1* core) {
+    return core->struct_size >= offsetof(tspe_core_v1, game_version) + sizeof(core->game_version);
+}
+```
+
+Struktury fungují stejně:
+
+- **Struktura, kterou předáš TSPE k vyplnění**, například `tspe_profile` pro
+  `current()`: nastav její `struct_size` na svůj `sizeof` a začni s nulami.
+  Pole, které běžící TSPE nezná, zůstane, jak jsi ho nechal, tak ho před
+  použitím zkontroluj.
+- **Struktura, kterou ti předá TSPE**, například profil v callbacku
+  `on_profile`: před čtením pole novějšího než tvoje `min_tspe_version`
+  zkontroluj její `struct_size`.
+
+Vše v [referenci API](../03-api-reference/01-entry-points.mdx) je v 1.0, pokud
+není uvedeno, která verze to přidala.

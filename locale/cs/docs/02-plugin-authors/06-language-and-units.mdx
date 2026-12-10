@@ -1,0 +1,104 @@
+---
+title: Jazyk a jednotky
+description: Sleduj jazyk a regionální nastavení hry pomocí get_variable.
+order: 6
+related:
+  - ../03-api-reference/04-console.mdx
+---
+
+Plugin může mluvit jazykem hráče a používat jeho jednotky tak, že čte vlastní
+nastavení hry. `console->get_variable` přečte jednu z proměnných konzole hry
+tak, jak ji konzole ukazuje, aniž by cokoli spouštěl.
+
+## Jazyk hry
+
+`g_lang` obsahuje jazyk hry: `en_us`, `pt_br`, `de_de` a tak dále.
+
+```cpp title="language.cpp" lineNumbers
+#include <cstring>
+#include "tspe/tspe.h"
+
+static const tspe_console_v1* console;
+static tspe_plugin* self;
+
+struct Text {
+    const char* title;
+    const char* empty;
+};
+static const Text EN = {"Trip log", "No trips yet."};
+static const Text PT = {"Diário de viagens", "Nenhuma viagem ainda."};
+static const Text* text = &EN;
+
+// true if the whole value is in out. get_variable returns the size the value
+// needs: 0 means no such setting, more than size means it was cut.
+static bool read_setting(const char* name, char* out, int size) {
+    int n = console ? console->get_variable(self, name, out, (uint32_t)size) : 0;
+    return n > 0 && n <= size;
+}
+
+static void read_language() {
+    char lang[32];
+    text = &EN;  // the fallback when there is no translation, or no console
+    if (read_setting("g_lang", lang, sizeof(lang)) && strncmp(lang, "pt_", 3) == 0)
+        text = &PT;
+}
+```
+
+Zdrojové soubory jsou v UTF-8: soubory pro sestavení v SDK kompilují s
+`/utf-8`, takže diakritika dorazí do hry tak, jak je.
+
+### Kdy ho číst
+
+Hodnota se mění za běhu hry: hráč ji mění v možnostech a profil může mít
+vlastní. Čti ji, když na tom záleží:
+
+- v `tspe_plugin_load`;
+- ve svém callbacku `on_profile`, po aktivaci profilu;
+- když se otevře tvoje okno.
+
+Pro změnu nastavení neexistuje žádná událost, takže si nedrž hodnotu přečtenou
+jen jednou při startu.
+
+### Písma pro jiné abecedy
+
+Bez vlastního písma používá tvoje okno písmo hry. Pokud si tvůj plugin nějaké
+vyžádá pomocí [`add_font`](../03-api-reference/06-ui.mdx#add_font), vyžádej si
+glyfy, které jazyk potřebuje:
+
+| Jazyky | Glyfy |
+| :--- | :--- |
+| Latinková písma (angličtina, portugalština, němčina, polština, čeština, ...) | `TSPE_UI_GLYPHS_LATIN` |
+| Cyrilice (ruština, ukrajinština, bulharština, ...) | `TSPE_UI_GLYPHS_LATIN \| TSPE_UI_GLYPHS_CYRILLIC` |
+| Řečtina | `TSPE_UI_GLYPHS_LATIN \| TSPE_UI_GLYPHS_GREEK` |
+
+Tyto glyfy musí mít i soubor písma.
+
+## Jednotky a další regionální nastavení
+
+Hra drží regionální volby hráče v dalších proměnných:
+
+| Nastavení | Pro |
+| :--- | :--- |
+| `g_mph` | Rychlost a vzdálenost |
+| `g_pounds` | Hmotnost |
+| `g_psi` | Tlak |
+| `g_gallon` | Objem |
+| `g_mpg` | Spotřeba paliva |
+| `g_fahrenheit` | Teplota |
+| `g_currency` | Měna |
+| `g_clock_24` | Formát času |
+
+`get_variable` vrací každé z nich jako text, přesně tak, jak ho ukazuje herní
+konzole. Abys viděl, jaké hodnoty nastavení nabývá, napiš jeho jméno do
+konzole, změň možnost ve hře a napiš ho znovu.
+
+```cpp
+char value[32];
+if (read_setting("g_clock_24", value, sizeof(value))) {
+    // value is the text the console shows for g_clock_24
+}
+```
+
+> [!TIP] Vyzkoušej to v konzoli
+> Plugin hello v SDK na to má příkaz: `hello setting g_lang`, nebo jméno
+> jakéhokoli jiného nastavení.
