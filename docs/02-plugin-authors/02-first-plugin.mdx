@@ -10,8 +10,16 @@ related:
 
 ## What you need
 
-- **Visual Studio 2022**, or its Build Tools, with the **C++ x64** tools
-  ("Desktop development with C++"). CMake and Ninja come with it.
+- **[Visual Studio 2022](https://visualstudio.microsoft.com/downloads/)**
+  (Community is free), or **Build Tools for Visual Studio 2022** from the same
+  page, with the **Desktop development with C++** workload. It brings the
+  compiler.
+- **[CMake](https://cmake.org/) 3.24 or newer** and
+  **[Ninja](https://ninja-build.org/)**, the build tools the commands below
+  use. The Visual Studio installer has both: in the **Desktop development
+  with C++** workload, make sure **C++ CMake tools for Windows** is checked in
+  the list on the right. It is a recommended part of the workload, not a
+  required one, so check it before you install.
 - **The TSPE SDK**, from the **Download the SDK** button on
   [TSPE's page](https://tspe.duhnunes.dev). Extract it to `C:\TSPE-SDK`:
   the build file below looks there by default.
@@ -58,7 +66,16 @@ TSPE-SDK/
 ### Open an x64 Native Tools Command Prompt
 
 From the Start menu: **x64 Native Tools Command Prompt for VS 2022**. It puts
-the compiler, CMake and Ninja on the path.
+the compiler, CMake and Ninja on the path. Check that both build tools are
+there:
+
+```bat
+cmake --version
+ninja --version
+```
+
+If either is not found, open the Visual Studio Installer, choose **Modify**, and
+check **C++ CMake tools for Windows**.
 
 ### Build
 
