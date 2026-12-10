@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Troubleshooting
+    url: https://tspe.duhnunes.dev/docs/players/troubleshooting
+    about: The usual problems and their fixes.
+  - name: A problem with one plugin
+    url: https://tspe.duhnunes.dev/docs/players/report-a-problem#a-problem-with-a-plugin
+    about: Its author fixes it. See how to reach them and what to send.

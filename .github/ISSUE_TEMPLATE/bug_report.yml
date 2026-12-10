@@ -1,0 +1,64 @@
+name: Report a problem with TSPE
+description: TSPE does not start, crashes the game, or does something wrong.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. This is for TSPE itself. A problem with one plugin (its window, its feature) goes to that plugin's author first.
+        How to collect everything below: https://tspe.duhnunes.dev/docs/players/report-a-problem
+  - type: dropdown
+    id: game
+    attributes:
+      label: Game
+      options:
+        - American Truck Simulator
+        - Euro Truck Simulator 2
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: What `tspe --version` prints
+      description: Type `tspe --version` in the game console and paste the line. It has TSPE's version, the game and its version.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+      placeholder: |
+        1. Started the game with ...
+        2. Opened ...
+        3. The game ...
+    validations:
+      required: true
+  - type: textarea
+    id: list
+    attributes:
+      label: What `tspe list` prints
+      description: Type `tspe list` in the game console and paste what it shows. Leave empty if the game does not start.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Drag the files into this box:
+        - `tspe.log`, in `Documents\<game>\.tspe\tspe\`
+        - the log of any plugin involved, in `Documents\<game>\.tspe\<plugin>\`
+        - `game.log.txt`, in `Documents\<game>\`
+    validations:
+      required: true
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Before sending
+      options:
+        - label: I read Troubleshooting (https://tspe.duhnunes.dev/docs/players/troubleshooting) and it does not solve this.
+          required: true
+        - label: I use the latest TSPE from https://tspe.duhnunes.dev.
+          required: true

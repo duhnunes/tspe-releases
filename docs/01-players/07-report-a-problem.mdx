@@ -1,0 +1,70 @@
+---
+title: Report a problem
+description: Where to report a problem with TSPE or with a plugin, and what to send.
+order: 7
+related:
+  - ./06-troubleshooting.mdx
+  - ./03-console-and-log.mdx
+---
+
+First check [Troubleshooting](./06-troubleshooting.mdx): most problems are
+there, with their fix.
+
+## TSPE or a plugin?
+
+- **A plugin's problem:** one plugin's window, hotkey or feature misbehaves,
+  `tspe list` shows that plugin as `refused` or `faulted`, or the problem
+  stops when you remove that plugin's folder. Its author fixes it: see
+  [A problem with a plugin](#a-problem-with-a-plugin).
+- **TSPE's problem:** the game does not start or crashes with TSPE installed,
+  TSPE's line does not appear on the main menu, a `tspe` command does not do
+  what these pages say, or the problem stays with every plugin removed.
+  Report it as below.
+
+Not sure? Report it here: it is fine.
+
+## Report a problem with TSPE
+
+TSPE's problems are reported on GitHub, with a form. You need a GitHub
+account; it is free.
+
+::::steps
+
+### Collect what the form asks for
+
+In the game console:
+
+- `tspe --version`: TSPE's version, the game and its version.
+- `tspe list`: the plugins and their state.
+
+And these files:
+
+| File | Where |
+| :--- | :--- |
+| `tspe.log` | `Documents\<game>\.tspe\tspe\` |
+| The log of a plugin involved | `Documents\<game>\.tspe\<plugin>\` |
+| `game.log.txt` | `Documents\<game>\` |
+
+If the game does not start, skip the console: the files are enough.
+
+### Open the form
+
+[Report a problem with TSPE](https://github.com/duhnunes/tspe-releases/issues/new?template=bug_report.yml)
+on GitHub. Pick the game, paste what the commands printed, and say what you
+did, what you expected and what happened instead.
+
+### Attach the logs
+
+Drag the files into the **Logs** box of the form, then **Create**. The report
+is public: anyone can read it and add that it happens to them too.
+
+::::
+
+One report per problem. If one already describes yours, add what is different
+for you there instead of opening a new one.
+
+## A problem with a plugin
+
+Each plugin is made and fixed by its own author: use the place its page names
+for reports. Send them what
+[Before asking for help](./06-troubleshooting.mdx#before-asking-for-help) lists.
