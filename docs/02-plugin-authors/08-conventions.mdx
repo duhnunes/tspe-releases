@@ -18,6 +18,14 @@ log and its console commands.
   typed `<id> ...`, which the console already gives to the game.
 - Two plugins with the same ID: neither loads until one is removed.
 
+> [!WARNING] A game update can take your ID
+> TSPE checks the ID against the console of the game that is running, not a
+> fixed list. If a future game version adds a command or setting with your
+> plugin's ID, TSPE refuses the plugin on that version, and the only fix is a
+> new release with another ID. A distinctive ID, such as `nightfog`, is far
+> less likely to be taken than a plain word like `weather`, `camera` or
+> `traffic`.
+
 ### Choosing an ID
 
 The player sees your ID more than any other name: it is the folder they install,
