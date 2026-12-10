@@ -7,6 +7,7 @@ body:
     attributes:
       value: |
         Thanks for reporting. This is for TSPE itself. A problem with one plugin (its window, its feature) goes to that plugin's author first.
+        Please write in English. A translator works too.
         How to collect everything below: https://tspe.duhnunes.dev/docs/players/report-a-problem
   - type: dropdown
     id: game

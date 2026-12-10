@@ -54,8 +54,8 @@ export default defineConfig({
     defaultTheme: 'dark',
   },
   // Content languages: English is the original in docs/; the translations live
-  // in locale/<code>/docs/. They are a one-time translation of the 1.0 site, not
-  // kept in step with later edits.
+  // in locale/<code>/docs/. The 1.0 site was translated in full; after that only
+  // English is updated, and the community translates the rest (locale/README.md).
   plugins: [
     i18n({
       locales: [
@@ -67,6 +67,7 @@ export default defineConfig({
         { code: 'ru', label: 'Русский' },
         { code: 'fr', label: 'Français' },
       ],
+      contributionUrl: 'https://github.com/duhnunes/tspe-releases/tree/main/locale',
     }),
   ],
 })
