@@ -1,0 +1,146 @@
+---
+title: Conventions
+description: L'ID du plugin, où vont les fichiers et les données d'un plugin, le log, les commandes de console et ce que tu distribues.
+order: 8
+---
+
+## L'ID du plugin
+
+L'ID nomme tout ce qui appartient à ton plugin : sa DLL, ses dossiers, son log
+et ses commandes de console.
+
+- 1 à 63 caractères : lettres, chiffres, `_`, `-` et `.`. Comparé sans tenir
+  compte des majuscules.
+- Le nom de fichier de la DLL est l'ID : `<id>.dll`.
+- **Réservés :** `tspe`, tout ce qui commence par `tspe_`, `clear`, et tout nom
+  que la console du jeu a déjà (ses commandes et ses réglages, comme `warp`).
+  Un plugin avec un tel ID est refusé, parce que ses commandes de console
+  seraient tapées `<id> ...`, et la console envoie déjà ça au jeu.
+- Deux plugins avec le même ID : aucun ne se charge tant que l'un n'est pas
+  retiré.
+
+> [!WARNING] Une mise à jour du jeu peut te prendre ton ID
+> TSPE vérifie l'ID par rapport à la console du jeu en cours, pas à une liste
+> fixe. Si une future version du jeu ajoute une commande ou un réglage avec l'ID
+> de ton plugin, TSPE refuse le plugin sur cette version, et la seule solution
+> est une nouvelle version avec un autre ID. Un ID distinctif comme `nightfog`
+> risque beaucoup moins d'être pris qu'un mot courant comme `weather`, `camera`
+> ou `traffic`.
+
+### Choisir un ID
+
+Le joueur voit ton ID plus que tout autre nom : c'est le dossier qu'il
+installe, le dossier qu'il ouvre pour trouver ton log, et le premier mot de
+chaque commande qu'il tape (`<id> <command>`). Donc :
+
+- **Garde-le court, en minuscules et facile à taper.** `nightfog` se tape plus
+  vite dans la console que `Night_Fog-v2.Beta`. La console ignore les
+  majuscules, mais les noms de tes dossiers montrent l'ID tel que tu l'as
+  écrit.
+- **Laisse tomber "plugin".** Tout ce que TSPE charge est un plugin, donc le mot
+  n'apporte rien : `nightfog`, pas `NightFogPlugin`.
+- **Fais en sorte qu'il ait peu de chances de croiser l'ID d'un autre plugin.**
+- **Garde-le pendant toute la vie du plugin.** Le changer déplace les données
+  du joueur vers un nouveau dossier.
+
+Ce sont des recommandations ; TSPE impose seulement les règles ci-dessus.
+
+## Où va chaque chose
+
+| Quoi | Où | Obtenu avec |
+| :--- | :--- | :--- |
+| Le plugin | `<game>\bin\win_x64\tspe\<id>\<id>.dll` | |
+| Les fichiers que tu distribues | Le même dossier, `<game>\bin\win_x64\tspe\<id>\` | `core->install_dir()` (lecture seule) |
+| Les données que le plugin écrit | `Documents\<game>\.tspe\<id>\` | `core->data_dir()` |
+| Le log du plugin | `Documents\<game>\.tspe\<id>\<id>.log` | `core->log()` |
+| Les données par profil de joueur | `Documents\<game>\.tspe\<id>\profiles\<profile folder>\` | `tspe_profile.data_dir` |
+
+- Ton dossier est à toi seul : ta DLL, les DLL d'aide, les polices, la
+  configuration et les ressources y vont toutes, nommées comme tu veux.
+  `tspe\tspe\` appartient à TSPE lui-même.
+
+```folder title="bin\win_x64\tspe"
+tspe/
+  tspe/
+    tspe_ui.dll
+  myplugin/
+    myplugin.dll
+    helper.dll
+    fonts/
+      title.ttf
+    icons.png
+  otherplugin/
+    otherplugin.dll
+```
+
+- Les **DLL d'aide** que ton plugin importe sont trouvées dans ton dossier au
+  chargement, donc deux plugins peuvent distribuer des versions différentes de
+  la même DLL d'aide. Une DLL que tu charges plus tard toi-même (`LoadLibrary`,
+  delay-load) ne l'est pas : construis son chemin complet à partir de
+  [`install_dir`](../03-api-reference/02-core.mdx#install_dir).
+
+- Ce qui va dans `data_dir` et comment l'écrire est dans
+  [Enregistrer des réglages et des données](./04-saving-data.mdx).
+- Considère le dossier d'installation en lecture seule. Les réglages et tout ce
+  que le plugin écrit vont dans `data_dir`, qui est créé à la première
+  utilisation.
+- **N'écris jamais dans les dossiers du jeu ni dans les profils du joueur.**
+  L'interface de profil te donne les dossiers de profil du jeu pour que tu
+  puisses les lire ; elle ne te donne jamais la permission d'y écrire.
+
+## Threads
+
+Chaque callback tourne sur le thread principal du jeu. Si tu lances un thread,
+arrête-le et joins-le dans `tspe_plugin_unload` : après cet appel, la DLL est
+libérée, et un thread encore en cours ferait planter le jeu.
+
+N'appelle TSPE que depuis le thread principal : dans `tspe_plugin_load`,
+`tspe_plugin_unload` ou un callback. La seule exception est `core->log`, qui
+marche depuis n'importe quel thread. Une fonction appelée depuis un autre
+thread refuse et le dit dans ton log.
+
+## Le log
+
+- `core->log()` écrit dans ton propre fichier de log. Utilise-le sans
+  modération : c'est ce que toi et tes joueurs lisez quand quelque chose tourne
+  mal. Il marche depuis n'importe quel thread.
+- `console->print()` écrit dans la console du jeu, avec `[<id>]` devant.
+  Utilise-le pour ce que le joueur doit voir. `TSPE_LOG_DEBUG` n'atteint jamais
+  la console, seulement ton log.
+
+## Les commandes de console
+
+Le joueur tape `<id> <command> [arguments]`. Donne à chaque commande une courte
+ligne `help` avec ses arguments : TSPE l'affiche sur `<id>` et sur
+`<id> <command> --help`, et répond lui-même à ces deux-là.
+
+## Quand le jeu se ferme
+
+`tspe_plugin_unload` est aussi appelé quand le jeu se ferme.
+`core->game_exiting()` renvoie alors `1` : enregistre ce dont tu as besoin, et
+passe le nettoyage du GPU.
+
+## Fichiers que tu distribues
+
+- **Ne distribue que tes propres fichiers.** N'inclus jamais `winmm.dll`,
+  `tspe.dll` ou `tspe_ui.dll` : une copie plus ancienne remplacerait le TSPE du
+  joueur et peut empêcher d'autres plugins de se charger. Les conditions de
+  TSPE ne permettent pas de le redistribuer.
+- **Renvoie plutôt vers le site officiel** :
+  [tspe.duhnunes.dev](https://tspe.duhnunes.dev).
+- **Les licences de ce que tu distribues sont à vérifier par toi.** Une police
+  ou une image que tu livres avec ton plugin doit le permettre.
+
+Une ligne de prérequis pour la page de ton plugin :
+
+```md
+Nécessite TSPE 1.0 ou plus récent : https://tspe.duhnunes.dev
+```
+
+Mets le `min_tspe_version` de ton plugin. Voir [Versions](./09-versions.mdx).
+
+## La licence du SDK
+
+Le SDK (headers, exemples, fichiers de build) est sous licence MIT : utilise-le
+dans des plugins ouverts ou fermés. Ton plugin est à toi. TSPE lui-même ne fait
+pas partie du SDK et a ses propres conditions.

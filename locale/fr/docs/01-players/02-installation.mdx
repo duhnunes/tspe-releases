@@ -1,0 +1,114 @@
+---
+title: Installation
+description: Prérequis, installer TSPE, un autre winmm.dll, et installer des plugins TSPE.
+order: 2
+---
+
+## Prérequis
+
+- **American Truck Simulator** ou **Euro Truck Simulator 2**, 64 bits, sous Windows.
+- Le moteur de rendu **DirectX 11**, celui par défaut du jeu. Voir
+  [Limitations](./05-limitations.mdx).
+
+## Installer
+
+::::steps
+
+### Ferme le jeu
+
+TSPE se charge au démarrage du jeu.
+
+### Ouvre le dossier bin\win_x64 du jeu
+
+Dans Steam : clic droit sur le jeu, puis **Gérer** >
+**Parcourir les fichiers locaux**, et ouvre `bin\win_x64`.
+
+### Il y a déjà un winmm.dll ?
+
+Si le dossier contient déjà un `winmm.dll`, c'est un autre plugin qui l'a mis
+là. Renomme-le d'abord en `winmm_chain.dll`. TSPE le charge, donc ce plugin
+continue de fonctionner. Voir [Un autre winmm.dll](#un-autre-winmmdll).
+
+### Extrais TSPE à cet endroit
+
+Extrais l'archive de TSPE dans `bin\win_x64`. Tu obtiens :
+
+```folder title="bin\win_x64"
+win_x64/
+  amtrucks.exe
+  winmm.dll
+  tspe.dll
+  tspe/
+    tspe/
+      tspe_ui.dll
+```
+
+`amtrucks.exe` est le jeu (`eurotrucks2.exe` dans Euro Truck Simulator 2) :
+les fichiers de TSPE vont à côté.
+
+### Lance le jeu
+
+Dans le menu principal du jeu, TSPE affiche en bas à gauche sa version et le
+nombre de plugins chargés :
+
+```text
+TSPE 1.0.0 | 2 plugins loaded
+```
+
+Si tu vois ça, TSPE tourne. Si certains plugins n'ont pas été chargés, la ligne
+ajoute `| 1 not loaded (tspe list)` en rouge : voir
+[La console et le log](./03-console-and-log.mdx).
+
+::::
+
+## Installer un plugin TSPE
+
+Installe chaque plugin comme l'indique sa page. Chaque plugin TSPE a son propre
+dossier dans le dossier `tspe`, au nom du plugin, avec le fichier du plugin et
+tout ce qui l'accompagne :
+
+```folder title="bin\win_x64\tspe"
+tspe/
+  tspe/
+    tspe_ui.dll
+  someplugin/
+    someplugin.dll
+    someplugin.ini
+    fonts/
+```
+
+Le dossier `tspe` intérieur appartient à TSPE lui-même. Le fichier d'un plugin
+posé directement dans `tspe`, hors de son propre dossier, n'est pas chargé : le
+log de TSPE indique où il doit aller.
+
+> [!WARNING]
+> Un plugin n'a jamais besoin de sa propre copie de `winmm.dll`, `tspe.dll` ou
+> `tspe_ui.dll`. Si l'archive d'un plugin les contient, ne copie pas ces
+> fichiers : une copie plus ancienne remplacerait ton TSPE et peut empêcher tes
+> autres plugins de se charger.
+
+Les plugins TSPE ne sont pas des plugins du jeu (les plugins du SDK de SCS, dans
+`bin\win_x64\plugins`) : ils ne vont pas là-dedans, et les plugins du jeu ne
+vont pas dans `tspe`.
+
+## Un autre winmm.dll
+
+`winmm.dll` est un nom que Windows et le jeu utilisent déjà. Le `winmm.dll` de
+TSPE est un petit fichier qui transmet tout au `winmm.dll` de Windows et démarre
+TSPE. D'autres plugins utilisent le même nom pour la même raison, donc un seul
+peut être dans le dossier.
+
+C'est pour ça que TSPE charge un `winmm_chain.dll` s'il en trouve un : renomme
+le fichier de l'autre plugin en `winmm_chain.dll` avant d'extraire TSPE, et les
+deux fonctionnent.
+
+Si plus tard l'installeur d'un autre plugin écrase le `winmm.dll` de TSPE, TSPE
+ne démarre plus avec le jeu. Renomme ce fichier en `winmm_chain.dll` et extrais
+à nouveau le `winmm.dll` de TSPE.
+
+## Mettre à jour TSPE
+
+Ferme le jeu et extrais la nouvelle archive de TSPE par-dessus l'ancienne, en
+remplaçant les fichiers. Tes plugins et leurs données restent où ils sont.
+
+Pour retirer TSPE, voir [Désinstaller](./04-uninstall.mdx).

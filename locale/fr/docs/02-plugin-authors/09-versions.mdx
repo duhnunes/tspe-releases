@@ -1,0 +1,122 @@
+---
+title: Versions
+description: Sur quel TSPE tourne un plugin, que faire quand TSPE est mis à jour, et comment utiliser des fonctions plus récentes en sécurité.
+order: 9
+related:
+  - ../03-api-reference/01-entry-points.mdx
+---
+
+## Numéros de version
+
+Les versions sont `major.minor.patch`, regroupées en un seul nombre :
+
+```c
+TSPE_MAKE_VERSION(1, 2, 0)    // 1.2.0
+TSPE_VERSION_MAJOR(v)         // 1
+TSPE_VERSION_MINOR(v)         // 2
+TSPE_VERSION_PATCH(v)         // 0
+TSPE_VERSION                  // the TSPE these headers describe
+```
+
+Ton plugin déclare deux versions dans `tspe_plugin_info` :
+
+- `version` : la version du plugin, affichée par `tspe list`.
+- `min_tspe_version` : le TSPE le plus ancien sur lequel ton plugin tourne.
+  Normalement `TSPE_VERSION`, le SDK avec lequel tu as compilé.
+
+TSPE refuse un plugin qu'il ne peut pas faire tourner, et le log et
+`tspe list` disent de quel TSPE le plugin a besoin.
+
+Une troisième version vient toute seule : chaque plugin compilé avec `tspe.h`
+porte la version du SDK avec lequel il a été compilé. Tu n'as rien à écrire pour
+ça. `tspe list` l'affiche comme `SDK 1.0.0`, `<plugin> --version` comme
+"built with TSPE SDK 1.0.0", et `tspe.log` comme
+"built with TSPE SDK 1.0.0, needs TSPE 1.0.0", donc le signalement d'un joueur
+te dit quel build il a.
+
+## La promesse de la 1.x
+
+Un plugin compilé pour la 1.0 se charge sur toute 1.x :
+
+- **Les fonctions publiées ne changent jamais.** Leurs noms, leurs arguments et
+  leur comportement restent les mêmes pendant toute la série 1.x.
+- **Les nouvelles fonctions s'ajoutent à la fin de leur interface.** Le
+  `struct_size` d'une interface dit quelle partie le TSPE en cours possède.
+- **Les nouveaux champs s'ajoutent à la fin des structures**, de la même façon.
+
+Une nouvelle version majeure (2.0) peut changer l'API, et les plugins sont
+recompilés pour elle.
+
+> [!NOTE] Les plugins compilés avant la 1.0
+> Un plugin compilé avec un SDK 0.x ne se charge pas sur TSPE 1.0 : recompile-le
+> une fois avec le SDK 1.0. À partir de là, la promesse ci-dessus s'applique.
+
+## Quand TSPE est mis à jour
+
+| Mise à jour de TSPE | Exemple | Ce que tu fais |
+| :--- | :--- | :--- |
+| Patch | 1.0.0 → 1.0.1 | Rien. Ton plugin continue de se charger. |
+| Mineure | 1.2 → 1.3 | Rien. Recompile seulement pour utiliser les nouveautés. |
+| Majeure | 1.x → 2.0 | Recompile avec le nouveau SDK et adapte ce qui a changé. |
+
+### Compiler avec un SDK plus récent
+
+`TSPE_VERSION` est la version du SDK lui-même. Un plugin compilé avec le SDK 1.3
+déclare 1.3.0, et un joueur encore sur TSPE 1.2 le voit refusé. Pour toucher les
+joueurs sur des versions plus anciennes, déclare la plus ancienne sur laquelle
+ton plugin tourne :
+
+```cpp
+TSPE_MAKE_VERSION(1, 0, 0),  // min_tspe_version: runs on any 1.x
+```
+
+Si ensuite ton plugin utilise quelque chose de plus récent que cette version,
+vérifie-le d'abord : voir
+[Utilise une fonction plus récente en sécurité](#utilise-une-fonction-plus-récente-en-sécurité).
+
+### Quand le jeu est mis à jour
+
+Tu ne recompiles rien : ton plugin parle à TSPE, pas au jeu. Une mise à jour du
+jeu peut rendre une fonction de TSPE indisponible jusqu'à la mise à jour de
+TSPE, et c'est pour ça que les interfaces de console et de profil ont
+`available()`. Vérifie-le et continue sans cette fonction. La correction arrive
+avec une mise à jour de TSPE.
+
+## La vérification que fait TSPE
+
+```mermaid title="TSPE charge-t-il le plugin ?"
+flowchart TD
+    A[min_tspe_version du plugin] --> B{Même version majeure que TSPE ?}
+    B -- non --> R[refused: needs TSPE x.y.z]
+    B -- oui --> C{Plus récente que TSPE ?}
+    C -- oui --> R
+    C -- non --> L[se charge]
+```
+
+## Utilise une fonction plus récente en sécurité
+
+Pour utiliser une fonction plus récente que ton `min_tspe_version`, vérifie
+avant l'appel que le TSPE en cours l'a. Compare le `struct_size` de l'interface
+avec la fin de ce champ :
+
+```cpp
+#include <cstddef>
+
+// Say your plugin declares 1.0, and game_version came in a later 1.x.
+static bool has_game_version(const tspe_core_v1* core) {
+    return core->struct_size >= offsetof(tspe_core_v1, game_version) + sizeof(core->game_version);
+}
+```
+
+Les structures marchent de la même façon :
+
+- **Une que tu passes à TSPE pour qu'il la remplisse**, comme `tspe_profile`
+  pour `current()` : mets son `struct_size` à ton `sizeof` et commence avec des
+  zéros. Un champ que le TSPE en cours ne connaît pas reste comme tu l'as
+  laissé, alors vérifie-le avant de l'utiliser.
+- **Une que TSPE te passe**, comme le profil dans un callback `on_profile` :
+  vérifie son `struct_size` avant de lire un champ plus récent que ton
+  `min_tspe_version`.
+
+Tout ce qui est dans la [référence de l'API](../03-api-reference/01-entry-points.mdx)
+est dans la 1.0, sauf indication de la version qui l'a ajouté.

@@ -1,0 +1,33 @@
+---
+title: Limitations
+description: Ce que TSPE ne prend pas encore en charge, et ce qui se passe après une mise à jour du jeu.
+order: 5
+---
+
+## DirectX 11 uniquement
+
+TSPE fonctionne avec le moteur de rendu par défaut du jeu, DirectX 11. Avec
+tout autre moteur de rendu, les plugins TSPE ne fonctionnent pas. Si tu as
+changé le moteur de rendu dans les options de lancement du jeu, retire cette
+option pour les utiliser.
+
+## Windows, 64 bits
+
+TSPE tourne là où le jeu tourne sous Windows, en 64 bits. Les autres systèmes
+ne sont pas pris en charge.
+
+## Après une mise à jour du jeu
+
+Une mise à jour du jeu peut rendre certaines fonctions de TSPE indisponibles
+jusqu'à la mise à jour de TSPE. Seules ces fonctions sont alors coupées, et TSPE
+indique lesquelles dans le log ; le reste de TSPE et tes plugins continuent de
+fonctionner. Un plugin qui a besoin d'une fonction coupée peut en faire moins
+en attendant.
+
+## Un plugin peut quand même faire planter le jeu
+
+TSPE coupe un plugin qui plante dans son propre code, et le jeu continue. Mais
+il ne peut pas réparer les dégâts qu'un plugin a faits avant de planter, donc
+un plugin défectueux peut quand même faire planter le jeu plus tard. Si le jeu
+plante avec des plugins installés, réessaie avec un seul plugin à la fois pour
+trouver lequel.

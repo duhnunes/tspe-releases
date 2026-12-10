@@ -1,0 +1,63 @@
+---
+title: Dépannage
+description: TSPE ne démarre pas, un plugin est refusé ou coupé.
+order: 6
+---
+
+## TSPE ne semble pas démarrer
+
+Quand TSPE tourne, le menu principal du jeu affiche en bas à gauche
+`TSPE <version> | N plugins loaded`. Sans cette ligne :
+
+- Vérifie que `winmm.dll` et `tspe.dll` sont dans `bin\win_x64`, à côté du
+  `.exe` du jeu, et `tspe_ui.dll` dans `bin\win_x64\tspe\tspe\`.
+- Vérifie que le jeu utilise DirectX 11. Voir [Limitations](./05-limitations.mdx).
+- Ouvre le [log](./03-console-and-log.mdx#le-log). S'il n'y a pas de
+  `tspe.log` du tout, TSPE n'a pas démarré : un autre plugin a peut-être
+  remplacé son `winmm.dll`. Voir
+  [Un autre winmm.dll](./02-installation.mdx#un-autre-winmmdll).
+
+## Un plugin est refusé
+
+`tspe list` affiche le plugin comme `refused` avec une raison courte ; le log a
+la raison complète. Les raisons habituelles :
+
+| Raison | Que faire |
+| :--- | :--- |
+| `needs TSPE <version>` | Le plugin a été fait pour une autre version de TSPE. Mets TSPE à jour depuis le [site officiel](https://tspe.duhnunes.dev), ou prends la version du plugin qui correspond à ton TSPE. |
+| `must be tspe\<id>\<id>.dll` | Le fichier du plugin ou son dossier a été renommé. Redonne-leur les noms indiqués dans la raison. |
+| `invalid ID`, `reserved ID`, ou l'ID est une commande ou un réglage de la console | Le problème vient du plugin lui-même : préviens son auteur. |
+
+Un plugin refusé est réessayé quand son fichier change, donc tu n'as pas
+besoin de redémarrer le jeu après l'avoir remplacé.
+
+## Un plugin n'est pas dans `tspe list`
+
+Chaque plugin a besoin de son propre dossier :
+`bin\win_x64\tspe\<plugin>\<plugin>.dll`. Le fichier d'un plugin posé
+directement dans `bin\win_x64\tspe\` n'est pas chargé, et `tspe.log` indique où
+il doit aller.
+
+## Le raccourci d'un plugin ne fait rien
+
+Si deux plugins veulent la même combinaison de touches, le second ne l'obtient
+pas. TSPE affiche alors un court message en rouge en haut de l'écran, comme
+`Ctrl+Shift+P is already used by 'otherplugin'`. Change le raccourci dans les
+réglages de l'un des plugins, s'il en a, ou préviens son auteur.
+
+## Un plugin est coupé (faulted)
+
+Le plugin a planté et TSPE l'a coupé ; le jeu a continué. Le log dit où il a
+planté. Envoie `tspe.log` et le log du plugin à son auteur. Quand l'auteur l'a
+corrigé, remplace le fichier ou tape `tspe load <plugin>` pour réessayer.
+
+## Avant de demander de l'aide
+
+Un problème avec TSPE lui-même ? Voir [Signaler un problème](./07-report-a-problem.mdx).
+Pour un plugin, envoie à son auteur :
+
+- `tspe.log` et le log propre au plugin (voir [Le log](./03-console-and-log.mdx#le-log)) ;
+- ce qu'affiche `tspe --version` : la version de TSPE, le jeu et sa version ;
+- ce qu'affiche `<plugin> --version` pour ce plugin : sa version et le SDK TSPE
+  avec lequel il a été compilé, ce qui dit à l'auteur quel build tu as ;
+- ce qu'affiche `tspe list`.

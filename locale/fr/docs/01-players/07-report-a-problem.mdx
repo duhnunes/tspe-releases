@@ -1,0 +1,72 @@
+---
+title: Signaler un problème
+description: Où signaler un problème avec TSPE ou avec un plugin, et quoi envoyer.
+order: 7
+related:
+  - ./06-troubleshooting.mdx
+  - ./03-console-and-log.mdx
+---
+
+Regarde d'abord le [Dépannage](./06-troubleshooting.mdx) : la plupart des
+problèmes y sont, avec leur solution.
+
+## TSPE ou un plugin ?
+
+- **Le problème d'un plugin :** la fenêtre, le raccourci ou une fonction d'un
+  plugin se comporte mal, `tspe list` affiche ce plugin comme `refused` ou
+  `faulted`, ou le problème disparaît quand tu retires le dossier de ce plugin.
+  C'est son auteur qui le corrige : voir
+  [Un problème avec un plugin](#un-problème-avec-un-plugin).
+- **Le problème de TSPE :** le jeu ne démarre pas ou plante avec TSPE installé,
+  la ligne de TSPE n'apparaît pas dans le menu principal, une commande `tspe` ne
+  fait pas ce que disent ces pages, ou le problème reste quand tous les plugins
+  sont retirés. Signale-le comme indiqué ci-dessous.
+
+Pas sûr ? Signale-le ici : ce n'est pas grave.
+
+## Signaler un problème avec TSPE
+
+Les problèmes avec TSPE se signalent sur GitHub, avec un formulaire. Il te faut
+un compte GitHub ; c'est gratuit.
+
+::::steps
+
+### Rassemble ce que demande le formulaire
+
+Dans la console du jeu :
+
+- `tspe --version` : la version de TSPE, le jeu et sa version.
+- `tspe list` : les plugins et leur état.
+
+Et ces fichiers :
+
+| Fichier | Où |
+| :--- | :--- |
+| `tspe.log` | `Documents\<game>\.tspe\tspe\` |
+| Le log d'un plugin concerné | `Documents\<game>\.tspe\<plugin>\` |
+| `game.log.txt` | `Documents\<game>\` |
+
+Si le jeu ne démarre pas, laisse de côté la console : les fichiers suffisent.
+
+### Ouvre le formulaire
+
+[Signaler un problème avec TSPE](https://github.com/duhnunes/tspe-releases/issues/new?template=bug_report.yml)
+sur GitHub. Choisis le jeu, colle ce qu'ont affiché les commandes, et écris ce
+que tu as fait, ce que tu attendais et ce qui s'est passé à la place.
+
+### Joins les logs
+
+Fais glisser les fichiers dans le champ **Logs** du formulaire, puis
+**Create**. Le signalement est public : tout le monde peut le lire et ajouter
+que ça lui arrive aussi.
+
+::::
+
+Un signalement par problème. Si un signalement décrit déjà ton problème, ajoute
+là-bas ce qui est différent chez toi au lieu d'en ouvrir un nouveau.
+
+## Un problème avec un plugin
+
+Chaque plugin est fait et corrigé par son propre auteur : utilise l'endroit que
+sa page indique pour les signalements. Envoie-lui ce que liste
+[Avant de demander de l'aide](./06-troubleshooting.mdx#avant-de-demander-de-laide).
