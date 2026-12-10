@@ -161,10 +161,30 @@ TSPE_PLUGIN_EXPORT void tspe_plugin_unload(void) {
 }
 ```
 
+What each part does:
+
+- **`tspe_plugin_query`** tells TSPE who the plugin is: its ID, name and
+  version, and the oldest TSPE it runs on. TSPE reads it before loading the
+  plugin, and may read it without loading it, so it only returns `info`.
+- **`tspe_plugin_load`** starts the plugin. `host->self` is the plugin's handle,
+  passed to every call. `get_interface` asks TSPE for a group of functions:
+  `core` for the log, `console` for commands. Returning `0` means the plugin
+  started; anything else and TSPE shows it as `refused` in `tspe list`.
+- **`cmd_hello`** runs each time the player types `myplugin hello`.
+  `event->args` is what they typed after it (`""` if nothing), and
+  `console->print` answers in the console, prefixed with `[myplugin]`.
+- **`tspe_plugin_unload`** runs before TSPE unloads the plugin: when you
+  reload it, remove it, or close the game. TSPE removes the command by itself;
+  free here only what the plugin made itself.
+- **`greetings`** counts the greetings. It starts again at `0` after a reload,
+  because a reload loads a fresh copy of the DLL.
+
 The console interface is optional: on a game version where the console
 functions are not available, `get_interface` still works but
 [`available()`](../03-api-reference/04-console.mdx#available) returns `0`, and
 the plugin should still start.
+
+For every field and return value, see [Entry points](../03-api-reference/01-entry-points.mdx).
 
 ### Add the build file
 
@@ -232,8 +252,10 @@ You get `myplugin.dll` under `out\build\<configuration>\`.
 
 ### Try it in the game
 
-Create the folder `bin\win_x64\tspe\myplugin\`, copy `myplugin.dll` into it, and
-type in the console:
+In the game's `bin\win_x64\tspe\` folder, create the folder `myplugin\` and copy
+`myplugin.dll` into it ([how to find the game's folder](../01-players/02-installation.mdx#install)).
+Start the game, open the console (if it does not open, see
+[The game console](../01-players/03-console-and-log.mdx#the-game-console)), and type:
 
 ```
 myplugin hello
@@ -242,6 +264,10 @@ myplugin hello Ana
 
 `myplugin` alone lists the plugin's commands. The log is in
 `Documents\<game>\.tspe\myplugin\myplugin.log`.
+
+Nothing happens? Type `tspe list`. If `myplugin` is there as `refused`, the
+reason follows it; if it is not there at all, check the folder and file names.
+See [Troubleshooting](../01-players/06-troubleshooting.mdx#a-plugin-is-refused).
 
 ::::
 
