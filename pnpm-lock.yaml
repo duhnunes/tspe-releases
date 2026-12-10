@@ -11,6 +11,9 @@ importers:
       '@lexibase/rdx':
         specifier: 7.2.1
         version: 7.2.1(@types/react@19.3.0)(next@16.5.0(@types/node@22.20.7)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@lexibase/rdx-changelog':
+        specifier: 0.1.8
+        version: 0.1.8(react@19.3.1)
       '@lexibase/rdx-i18n':
         specifier: 1.0.16
         version: 1.0.16(react@19.3.1)
@@ -273,6 +276,10 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+
+  '@lexibase/rdx-changelog@0.1.8':
+    resolution: {integrity: sha512-fn54/YthBq7pXpNRDWley7t42WOq0+q7x/b2OB92bVqRA2BMCwitObcweo4/UcKSqxgaInQ0olUz4k4Uz3QLHQ==}
+    engines: {node: ^22.18.0 || ^24.11.0}
 
   '@lexibase/rdx-core@4.0.1':
     resolution: {integrity: sha512-xCv/7BlbHWVy3c3oZ5mjLOrIPWij7iCPLdLQlIrREPP3556rtH3ovPmvgULYqaK+wpgpuuvqh4oLabukrsEzWw==}
@@ -1828,6 +1835,14 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
+
+  '@lexibase/rdx-changelog@0.1.8(react@19.3.1)':
+    dependencies:
+      '@lexibase/rdx-core': 4.0.1(react@19.3.1)
+      '@lexibase/rdx-types': 2.9.0(react@19.3.1)
+    transitivePeerDependencies:
+      - react
+      - supports-color
 
   '@lexibase/rdx-core@4.0.1(react@19.3.1)':
     dependencies:

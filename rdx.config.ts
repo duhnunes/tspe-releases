@@ -1,5 +1,6 @@
 import { defineConfig } from '@lexibase/rdx'
 import { i18n } from '@lexibase/rdx-i18n'
+import { changelog } from '@lexibase/rdx-changelog'
 
 export default defineConfig({
   // Served at the root of its own subdomain, tspe.duhnunes.dev: no basePath.
@@ -69,5 +70,7 @@ export default defineConfig({
       ],
       contributionUrl: 'https://github.com/duhnunes/tspe-releases/tree/main/locale',
     }),
+    // Release notes in changelog/, one file per version, written in English only.
+    changelog(),
   ],
 })
